@@ -20,16 +20,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.fernando.centraldomotorista.R
 import com.fernando.centraldomotorista.ui.screens.costcenter.SyncChipStatus
+import com.fernando.centraldomotorista.ui.screens.costcenter.asString
+import com.fernando.centraldomotorista.ui.screens.costcenter.labelText
 import com.fernando.centraldomotorista.ui.theme.CentralDoMotoristaTheme
 import com.fernando.centraldomotorista.ui.theme.GreenNeon
 import com.fernando.centraldomotorista.ui.theme.OrangeNeon
@@ -41,27 +40,12 @@ fun SyncStatusChip(
     onRetrySync: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val (label, color, icon) = when (status) {
-        is SyncChipStatus.Synced -> Triple(
-            stringResource(R.string.sync_status_synced),
-            GreenNeon,
-            Icons.Default.CloudDone
-        )
-        is SyncChipStatus.Pending -> Triple(
-            pluralStringResource(R.plurals.sync_status_pending, status.count, status.count),
-            OrangeNeon,
-            Icons.Default.Sync
-        )
-        is SyncChipStatus.Failed -> Triple(
-            stringResource(R.string.sync_status_failed),
-            RedAlert,
-            Icons.Default.CloudOff
-        )
-        is SyncChipStatus.Unknown -> Triple(
-            stringResource(R.string.sync_status_unknown),
-            MaterialTheme.colorScheme.onSurfaceVariant,
-            Icons.Default.CloudOff
-        )
+    val label = status.labelText().asString()
+    val (color, icon) = when (status) {
+        is SyncChipStatus.Synced -> GreenNeon to Icons.Default.CloudDone
+        is SyncChipStatus.Pending -> OrangeNeon to Icons.Default.Sync
+        is SyncChipStatus.Failed -> RedAlert to Icons.Default.CloudOff
+        is SyncChipStatus.Unknown -> MaterialTheme.colorScheme.onSurfaceVariant to Icons.Default.CloudOff
     }
 
     val isClickable = status is SyncChipStatus.Failed

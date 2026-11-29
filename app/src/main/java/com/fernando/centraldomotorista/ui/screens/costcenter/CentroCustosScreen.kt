@@ -316,15 +316,8 @@ fun CentroCustosScreen(
     pendingArchiveAccount?.let { account ->
         val activeVaultCount = uiState.vaults.count { it.accountId == account.id }
         val baseMessage = stringResource(R.string.cost_center_archive_account_message, account.name)
-        val fullMessage = if (activeVaultCount > 0) {
-            "$baseMessage\n\n" + pluralStringResource(
-                R.plurals.cost_center_archive_account_active_vaults_warning,
-                activeVaultCount,
-                activeVaultCount
-            )
-        } else {
-            baseMessage
-        }
+        val warningText = archiveAccountActiveVaultsWarning(activeVaultCount)?.asString()
+        val fullMessage = if (warningText != null) "$baseMessage\n\n$warningText" else baseMessage
         AlertDialog(
             onDismissRequest = { pendingArchiveAccount = null },
             title = { Text(stringResource(R.string.cost_center_archive_account_title)) },

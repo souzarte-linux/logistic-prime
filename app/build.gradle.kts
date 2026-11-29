@@ -1,9 +1,60 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
     alias(libs.plugins.hilt)
+}
+
+val localProperties = Properties().apply {
+    val localFile = rootProject.file("local.properties")
+    if (localFile.exists()) {
+        localFile.inputStream().use { load(it) }
+    }
+}
+
+fun resolveConfigValue(key: String): String? =
+    project.findProperty(key)?.toString()?.takeIf { it.isNotBlank() }
+        ?: System.getenv(key)?.takeIf { it.isNotBlank() }
+        ?: localProperties.getProperty(key)?.takeIf { it.isNotBlank() }
+
+val resolvedSupabaseUrl = resolveConfigValue("SUPABASE_URL")
+val resolvedSupabaseAnonKey = resolveConfigValue("SUPABASE_ANON_KEY")
+val hasRealSupabaseConfig = resolvedSupabaseUrl != null && resolvedSupabaseAnonKey != null
+
+if (!hasRealSupabaseConfig) {
+    logger.warn(
+        "AVISO: SUPABASE_URL e/ou SUPABASE_ANON_KEY não configurados. " +
+            "Usando placeholder; o app não vai conectar ao Supabase."
+    )
+}
+
+val supabaseUrl = resolvedSupabaseUrl ?: "https://placeholder.invalid"
+val supabaseAnonKey = resolvedSupabaseAnonKey ?: ""
+
+val verifyReleaseSupabaseConfig by tasks.registering {
+    doLast {
+        if (!hasRealSupabaseConfig) {
+            throw GradleException(
+                "Build de release bloqueado: SUPABASE_URL e SUPABASE_ANON_KEY devem ser " +
+                    "configurados via propriedade Gradle, variável de ambiente ou local.properties."
+            )
+        }
+    }
+}
+
+gradle.taskGraph.whenReady {
+    val isReleaseArtifactBuild = allTasks.any {
+        it.name == "assembleRelease" || it.name == "bundleRelease"
+    }
+    if (isReleaseArtifactBuild && !hasRealSupabaseConfig) {
+        throw GradleException(
+            "Build de release bloqueado: SUPABASE_URL e SUPABASE_ANON_KEY devem ser " +
+                "configurados via propriedade Gradle, variável de ambiente ou local.properties."
+        )
+    }
 }
 
 android {
@@ -18,14 +69,6 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-
-        // Injeção de variáveis de ambiente com fallback para desenvolvimento local
-        val supabaseUrl = project.findProperty("SUPABASE_URL")?.toString()?.takeIf { it.isNotBlank() }
-            ?: System.getenv("SUPABASE_URL")?.takeIf { it.isNotBlank() }
-            ?: "https://koocvhlprwtdympjwbco.supabase.co"
-        val supabaseAnonKey = project.findProperty("SUPABASE_ANON_KEY")?.toString()?.takeIf { it.isNotBlank() }
-            ?: System.getenv("SUPABASE_ANON_KEY")?.takeIf { it.isNotBlank() }
-            ?: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imtvb2N2aGxwcnd0ZHltcGp3YmNvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODc3MDA1OTYsImV4cCI6MjEwMzI3NjU5Nn0.celeh6fUU4jgEC7C1FDm4z2nqnsgagblg9VwcStaQE0"
 
         buildConfigField("String", "SUPABASE_URL", "\"$supabaseUrl\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"$supabaseAnonKey\"")
@@ -92,7 +135,6 @@ android {
         unitTests.isReturnDefaultValues = true
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
-            it.systemProperty("user.timezone", "America/Bahia")
             it.systemProperty("user.language", "pt")
             it.systemProperty("user.country", "BR")
         }
