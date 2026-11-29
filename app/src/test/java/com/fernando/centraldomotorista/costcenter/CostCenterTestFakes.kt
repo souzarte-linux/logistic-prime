@@ -27,6 +27,14 @@ internal class FakeLocalDatabaseProvider(
     override fun current(): CostCenterDatabase = db
 }
 
+internal class FailingLocalDatabaseProvider(
+    private val errorFactory: () -> Throwable = {
+        IllegalStateException("detalhe tecnico SQLITE_CONSTRAINT tabela vaults")
+    }
+) : LocalDatabaseProvider {
+    override fun current(): CostCenterDatabase = throw errorFactory()
+}
+
 internal fun createInMemoryCostCenterDb(context: Context): CostCenterDatabase =
     Room.inMemoryDatabaseBuilder(context, CostCenterDatabase::class.java)
         .allowMainThreadQueries()

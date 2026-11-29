@@ -37,3 +37,25 @@ fun LedgerEntryType.labelRes(): Int = when (this) {
     LedgerEntryType.PAGAMENTO_FATURA -> R.string.ledger_entry_pagamento_fatura
     LedgerEntryType.ESTORNO -> R.string.ledger_entry_estorno
 }
+
+fun SyncChipStatus.labelText(): UiText = when (this) {
+    is SyncChipStatus.Synced -> UiText.Res(R.string.sync_status_synced)
+    is SyncChipStatus.Pending -> if (count <= 0) {
+        UiText.Res(R.string.sync_status_synced)
+    } else {
+        UiText.Plural(R.plurals.sync_status_pending, count, count)
+    }
+    is SyncChipStatus.Failed -> UiText.Res(R.string.sync_status_failed)
+    is SyncChipStatus.Unknown -> UiText.Res(R.string.sync_status_unknown)
+}
+
+fun archiveAccountActiveVaultsWarning(activeVaultCount: Int): UiText? =
+    if (activeVaultCount > 0) {
+        UiText.Plural(
+            R.plurals.cost_center_archive_account_active_vaults_warning,
+            activeVaultCount,
+            activeVaultCount
+        )
+    } else {
+        null
+    }

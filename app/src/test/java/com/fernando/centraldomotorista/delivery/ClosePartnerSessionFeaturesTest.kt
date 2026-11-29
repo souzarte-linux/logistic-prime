@@ -1,14 +1,30 @@
 package com.fernando.centraldomotorista.delivery
 
 import com.fernando.centraldomotorista.ui.screens.deliverypartners.ScannedItemExport
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import java.time.OffsetDateTime
 import java.time.ZoneId
+import java.util.TimeZone
 
 class ClosePartnerSessionFeaturesTest {
+
+    private lateinit var previousTimeZone: TimeZone
+
+    @Before
+    fun setUpTimeZone() {
+        previousTimeZone = TimeZone.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone("America/Bahia"))
+    }
+
+    @After
+    fun restoreTimeZone() {
+        TimeZone.setDefault(previousTimeZone)
+    }
 
     @Test
     fun testStartDateAndHourModificationLogic() {

@@ -7,8 +7,13 @@ import com.fernando.centraldomotorista.R
 import com.fernando.centraldomotorista.data.model.AccountType
 import com.fernando.centraldomotorista.data.model.LedgerEntryType
 import com.fernando.centraldomotorista.data.model.VaultPurpose
+import com.fernando.centraldomotorista.ui.screens.costcenter.SyncChipStatus
+import com.fernando.centraldomotorista.ui.screens.costcenter.archiveAccountActiveVaultsWarning
 import com.fernando.centraldomotorista.ui.screens.costcenter.labelRes
+import com.fernando.centraldomotorista.ui.screens.costcenter.labelText
+import com.fernando.centraldomotorista.ui.screens.costcenter.resolve
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -45,29 +50,43 @@ class CostCenterLabelsTest {
     @Test
     fun `plural do chip de sync`() {
         assertEquals(
+            "Sincronizado",
+            SyncChipStatus.Synced.labelText().resolve(context)
+        )
+        assertEquals(
+            "Sincronizado",
+            SyncChipStatus.Pending(0).labelText().resolve(context)
+        )
+        assertEquals(
+            "Sincronizado",
+            SyncChipStatus.Pending(-1).labelText().resolve(context)
+        )
+        assertEquals(
             "1 alteração pendente",
-            context.resources.getQuantityString(R.plurals.sync_status_pending, 1, 1)
+            SyncChipStatus.Pending(1).labelText().resolve(context)
         )
         assertEquals(
             "3 alterações pendentes",
-            context.resources.getQuantityString(R.plurals.sync_status_pending, 3, 3)
+            SyncChipStatus.Pending(3).labelText().resolve(context)
+        )
+        assertEquals(
+            context.getString(R.string.sync_status_failed),
+            SyncChipStatus.Failed(2).labelText().resolve(context)
+        )
+        assertEquals(
+            context.getString(R.string.sync_status_unknown),
+            SyncChipStatus.Unknown.labelText().resolve(context)
         )
     }
 
     @Test
     fun `plural do aviso de arquivar conta`() {
-        val oneText = context.resources.getQuantityString(
-            R.plurals.cost_center_archive_account_active_vaults_warning,
-            1,
-            1
-        )
+        assertNull(archiveAccountActiveVaultsWarning(0))
+
+        val oneText = archiveAccountActiveVaultsWarning(1)?.resolve(context).orEmpty()
         assertTrue(oneText.contains("1 caixinha ativa"))
 
-        val twoText = context.resources.getQuantityString(
-            R.plurals.cost_center_archive_account_active_vaults_warning,
-            2,
-            2
-        )
+        val twoText = archiveAccountActiveVaultsWarning(2)?.resolve(context).orEmpty()
         assertTrue(twoText.contains("2 caixinhas ativas"))
     }
 }

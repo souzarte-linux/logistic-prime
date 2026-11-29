@@ -6,19 +6,36 @@ import com.fernando.centraldomotorista.util.EarningsCalculator
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Test
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
+import java.util.TimeZone
 
 class HistoricoFunctionalTest {
 
     private val zone = ZoneOffset.ofHours(-3) // Horário de Brasília (local)
-    private val today = LocalDate.now()
-    private val nowOffset = OffsetDateTime.of(today, LocalTime.of(12, 0), zone)
+    private lateinit var previousTimeZone: TimeZone
+    private lateinit var today: LocalDate
+    private lateinit var nowOffset: OffsetDateTime
+
+    @Before
+    fun setUpTimeZone() {
+        previousTimeZone = TimeZone.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone("America/Bahia"))
+        today = LocalDate.now()
+        nowOffset = OffsetDateTime.of(today, LocalTime.of(12, 0), zone)
+    }
+
+    @After
+    fun restoreTimeZone() {
+        TimeZone.setDefault(previousTimeZone)
+    }
 
     // =========================================================================
     // TESTE 1: Inscrição no AppDataSync e Recarregamento Automático
