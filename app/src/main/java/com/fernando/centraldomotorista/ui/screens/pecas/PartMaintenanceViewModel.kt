@@ -1,22 +1,41 @@
 package com.fernando.centraldomotorista.ui.screens.pecas
 
 import android.util.Log
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.fernando.centraldomotorista.LogisticPrimeApplication
+import com.fernando.centraldomotorista.R
 import com.fernando.centraldomotorista.data.model.*
 import com.fernando.centraldomotorista.data.remote.supabase
 import com.fernando.centraldomotorista.data.repository.*
+import com.fernando.centraldomotorista.data.repository.costcenter.BankAccountRepository
+import com.fernando.centraldomotorista.data.repository.costcenter.LedgerRepository
+import com.fernando.centraldomotorista.data.repository.costcenter.LocalStepResult
+import com.fernando.centraldomotorista.data.repository.costcenter.MaintenancePaymentSaga
+import com.fernando.centraldomotorista.data.repository.costcenter.PaymentSplitCalculator
+import com.fernando.centraldomotorista.data.repository.costcenter.SettlementRepository
+import com.fernando.centraldomotorista.data.repository.costcenter.VaultRepository
+import com.fernando.centraldomotorista.di.CostCenterEntryPoint
+import com.fernando.centraldomotorista.ui.screens.costcenter.UiText
+import com.fernando.centraldomotorista.ui.screens.costcenter.components.PaymentSource
+import com.fernando.centraldomotorista.ui.screens.costcenter.components.VaultOption
 import com.fernando.centraldomotorista.ui.screens.expenses.CardPaymentData
+import dagger.hilt.android.EntryPointAccessors
 import io.github.jan.supabase.auth.auth
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.util.UUID
 
 val SUGGESTED_PARTS = listOf(
     "Óleo do Motor",
@@ -42,6 +61,15 @@ data class PartMaintenanceUiState(
     val availableBrands: List<CardBrand> = emptyList(),
     val availableOperators: List<CardOperator> = emptyList(),
 
+    // Centro de Custos / PIX (F4)
+    val availableAccounts: List<BankAccount> = emptyList(),
+    val availableVaults: List<VaultOption> = emptyList(),
+    val paymentSource: PaymentSource? = null,
+    val originalSettlement: ExpenseSettlement? = null,
+    val pendingExpenseId: String? = null,
+    val pendingOperationId: String? = null,
+    val reopenPixSheetTrigger: Int = 0,
+
     val searchQuery: String = "",
     val isLoading: Boolean = false,
     val isSaving: Boolean = false,
@@ -51,6 +79,7 @@ data class PartMaintenanceUiState(
     val isAddTypeDialogOpen: Boolean = false,
     val message: String? = null,
     val error: String? = null,
+    val errorUiText: UiText? = null,
 
     // Form fields - Peça & Vida Útil
     val editingPartId: String? = null,
@@ -95,8 +124,46 @@ class PartMaintenanceViewModel(
         } catch (e: Throwable) {
             "anonymous"
         }
-    }
+    },
+    private val bankAccountRepositoryParam: BankAccountRepository? = null,
+    private val vaultRepositoryParam: VaultRepository? = null,
+    private val ledgerRepositoryParam: LedgerRepository? = null,
+    private val settlementRepositoryParam: SettlementRepository? = null,
+    private val maintenancePaymentSagaParam: MaintenancePaymentSaga? = null
 ) : ViewModel() {
+
+    private val costCenterEntryPoint: CostCenterEntryPoint? by lazy {
+        LogisticPrimeApplication.appContext?.let { ctx ->
+            runCatching { EntryPointAccessors.fromApplication(ctx, CostCenterEntryPoint::class.java) }.getOrNull()
+        }
+    }
+
+    private val bankAccountRepository: BankAccountRepository?
+        get() = bankAccountRepositoryParam ?: costCenterEntryPoint?.bankAccountRepository()
+
+    private val vaultRepository: VaultRepository?
+        get() = vaultRepositoryParam ?: costCenterEntryPoint?.vaultRepository()
+
+    private val ledgerRepository: LedgerRepository?
+        get() = ledgerRepositoryParam ?: costCenterEntryPoint?.ledgerRepository()
+
+    private val settlementRepository: SettlementRepository?
+        get() = settlementRepositoryParam ?: costCenterEntryPoint?.settlementRepository()
+
+    private val maintenancePaymentSaga: MaintenancePaymentSaga?
+        get() = maintenancePaymentSagaParam ?: costCenterEntryPoint?.maintenancePaymentSaga()
+
+    private fun resolveString(@StringRes resId: Int): String? =
+        LogisticPrimeApplication.appContext?.let { runCatching { it.getString(resId) }.getOrNull() }
+
+    private fun setErrorRes(@StringRes resId: Int) {
+        _uiState.update {
+            it.copy(
+                errorUiText = UiText.Res(resId),
+                error = resolveString(resId)
+            )
+        }
+    }
 
     private val scope: CoroutineScope get() = externalScope ?: viewModelScope
 
@@ -142,6 +209,7 @@ class PartMaintenanceViewModel(
             val cards = creditCardRepository.getCreditCards(currentUserId)
             val brands = creditCardRepository.getCardBrands(currentUserId)
             val operators = creditCardRepository.getCardOperators(currentUserId)
+            val (accounts, vaultOptions) = loadCostCenterSourcesInternal()
 
             _uiState.update {
                 it.copy(
@@ -153,9 +221,46 @@ class PartMaintenanceViewModel(
                     availableCards = cards,
                     availableBrands = brands,
                     availableOperators = operators,
+                    availableAccounts = accounts,
+                    availableVaults = vaultOptions,
                     isLoading = false
                 )
             }
+        }
+    }
+
+    fun refreshCostCenterSources() {
+        scope.launch {
+            val (accounts, vaultOptions) = loadCostCenterSourcesInternal()
+            _uiState.update {
+                it.copy(
+                    availableAccounts = accounts,
+                    availableVaults = vaultOptions
+                )
+            }
+        }
+    }
+
+    private suspend fun loadCostCenterSourcesInternal(): Pair<List<BankAccount>, List<VaultOption>> {
+        val accRepo = bankAccountRepository ?: return emptyList<BankAccount>() to emptyList()
+        val vRepo = vaultRepository ?: return emptyList<BankAccount>() to emptyList()
+        return try {
+            val accounts = accRepo.observeActive().firstOrNull().orEmpty()
+            val vaults = vRepo.observeActive().firstOrNull().orEmpty()
+            val balances = vRepo.observeVaultBalances().firstOrNull().orEmpty()
+                .associateBy { it.vaultId }
+            val options = vaults.map { vault ->
+                VaultOption(
+                    vault = vault,
+                    balance = balances[vault.id]?.balance ?: vault.initialBalance
+                )
+            }
+            accounts to options
+        } catch (c: CancellationException) {
+            throw c
+        } catch (e: Exception) {
+            Log.w("PartMaintViewModel", "Falha ao carregar contas/caixinhas: ${e::class.simpleName}")
+            emptyList<BankAccount>() to emptyList()
         }
     }
 
@@ -183,7 +288,12 @@ class PartMaintenanceViewModel(
                 notes = "",
                 paymentMethod = "dinheiro",
                 cardPaymentData = null,
-                error = null
+                paymentSource = null,
+                originalSettlement = null,
+                pendingExpenseId = null,
+                pendingOperationId = null,
+                error = null,
+                errorUiText = null
             )
         }
     }
@@ -222,7 +332,12 @@ class PartMaintenanceViewModel(
                 notes = "Nova troca preventiva lançada via Alerta da HomeScreen.",
                 paymentMethod = "dinheiro",
                 cardPaymentData = null,
-                error = null
+                paymentSource = null,
+                originalSettlement = null,
+                pendingExpenseId = null,
+                pendingOperationId = null,
+                error = null,
+                errorUiText = null
             )
         }
 
@@ -275,7 +390,12 @@ class PartMaintenanceViewModel(
                 notes = "",
                 paymentMethod = "dinheiro",
                 cardPaymentData = null,
-                error = null
+                paymentSource = null,
+                originalSettlement = null,
+                pendingExpenseId = null,
+                pendingOperationId = null,
+                error = null,
+                errorUiText = null
             )
         }
 
@@ -284,8 +404,28 @@ class PartMaintenanceViewModel(
             scope.launch {
                 val linkedExpense = try {
                     expenseRepository.getExpenseById(part.expenseId)
+                } catch (c: CancellationException) {
+                    throw c
                 } catch (e: Exception) {
+                    Log.w("PartMaintViewModel", "Erro ao buscar despesa na edição: ${e::class.simpleName}")
                     null
+                }
+                val loadedSettlement = try {
+                    settlementRepository?.getByExpenseId(part.expenseId)
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (e: Exception) {
+                    Log.w("PartMaintViewModel", "Erro ao buscar settlement na edição: ${e::class.simpleName}")
+                    null
+                }
+                val activeSettlement = loadedSettlement?.takeIf { it.status != SettlementStatus.ABORTADA }
+                val loadedSource = activeSettlement?.let {
+                    PaymentSource(
+                        accountId = it.accountId,
+                        vaultId = it.vaultId,
+                        vaultAmount = it.vaultAmount,
+                        accountAmount = it.accountAmount
+                    )
                 }
                 if (linkedExpense != null) {
                     val cardData = if (linkedExpense.paymentMethod == "cartao" && linkedExpense.cardId != null) {
@@ -311,7 +451,9 @@ class PartMaintenanceViewModel(
                             partBrand = linkedExpense.partBrand ?: it.partBrand,
                             partModel = linkedExpense.partModel ?: it.partModel,
                             selectedCompanyId = it.selectedCompanyId ?: linkedExpense.companyId,
-                            cardPaymentData = cardData
+                            cardPaymentData = cardData,
+                            originalSettlement = activeSettlement,
+                            paymentSource = if (linkedExpense.paymentMethod == "pix") loadedSource else null
                         )
                     }
                 }
@@ -338,7 +480,12 @@ class PartMaintenanceViewModel(
                 notes = "",
                 paymentMethod = "dinheiro",
                 cardPaymentData = null,
-                error = null
+                paymentSource = null,
+                originalSettlement = null,
+                pendingExpenseId = null,
+                pendingOperationId = null,
+                error = null,
+                errorUiText = null
             )
         }
     }
@@ -372,11 +519,115 @@ class PartMaintenanceViewModel(
 
     fun onPartBrandChanged(brand: String) = _uiState.update { it.copy(partBrand = brand) }
     fun onPartModelChanged(model: String) = _uiState.update { it.copy(partModel = model) }
-    fun onTotalAmountChanged(text: String) = _uiState.update { it.copy(totalAmountText = text.filter { c -> c.isDigit() || c == '.' || c == ',' }.replace(',', '.')) }
+    fun onTotalAmountChanged(text: String) {
+        val sanitized = text.filter { c -> c.isDigit() || c == '.' || c == ',' }.replace(',', '.')
+        _uiState.update { state ->
+            val newAmount = sanitized.toBigDecimalOrNull()
+            val updatedSource = if (
+                state.paymentMethod == "pix" &&
+                state.paymentSource != null &&
+                newAmount != null &&
+                newAmount > BigDecimal.ZERO
+            ) {
+                val orig = state.originalSettlement
+                if (orig != null && orig.vaultId == state.paymentSource.vaultId) {
+                    val vaultBalance = state.availableVaults
+                        .firstOrNull { it.vault.id == orig.vaultId }
+                        ?.balance
+                        ?: BigDecimal.ZERO
+                    val split = PaymentSplitCalculator.recalculateOnAmountChange(
+                        originalVaultAmount = orig.vaultAmount,
+                        originalAccountAmount = orig.accountAmount,
+                        newTotal = newAmount,
+                        currentVaultBalance = vaultBalance
+                    )
+                    state.paymentSource.copy(
+                        vaultAmount = split.vaultAmount,
+                        accountAmount = split.accountAmount
+                    )
+                } else if (state.paymentSource.vaultId == null) {
+                    state.paymentSource.copy(
+                        vaultAmount = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP),
+                        accountAmount = newAmount.setScale(2, RoundingMode.HALF_UP)
+                    )
+                } else {
+                    val vaultBalance = state.availableVaults
+                        .firstOrNull { it.vault.id == state.paymentSource.vaultId }
+                        ?.balance
+                        ?: BigDecimal.ZERO
+                    val split = PaymentSplitCalculator.split(
+                        total = newAmount,
+                        vaultBalance = vaultBalance,
+                        requestedVaultAmount = state.paymentSource.vaultAmount
+                    )
+                    state.paymentSource.copy(
+                        vaultAmount = split.vaultAmount,
+                        accountAmount = split.accountAmount
+                    )
+                }
+            } else {
+                state.paymentSource
+            }
+            state.copy(
+                totalAmountText = sanitized,
+                paymentSource = updatedSource
+            )
+        }
+    }
+
     fun onLastChangeDateTimeChanged(dt: LocalDateTime) = _uiState.update { it.copy(lastChangeDateTime = dt) }
     fun onReceiptNumberChanged(receipt: String) = _uiState.update { it.copy(receiptNumber = receipt) }
     fun onNotesChanged(notes: String) = _uiState.update { it.copy(notes = notes) }
-    fun onPaymentMethodSelected(method: String) = _uiState.update { it.copy(paymentMethod = method) }
+
+    fun onPaymentMethodSelected(method: String) {
+        _uiState.update { state ->
+            if (method == "pix") {
+                state.copy(paymentMethod = "pix", error = null, errorUiText = null)
+            } else {
+                state.copy(
+                    paymentMethod = method,
+                    paymentSource = null,
+                    pendingExpenseId = null,
+                    pendingOperationId = null,
+                    error = null,
+                    errorUiText = null
+                )
+            }
+        }
+    }
+
+    fun onPixSourceConfirmed(source: PaymentSource) {
+        _uiState.update { state ->
+            val expId = state.editingExpenseId ?: state.pendingExpenseId ?: UUID.randomUUID().toString()
+            val opId = state.pendingOperationId ?: UUID.randomUUID().toString()
+            state.copy(
+                paymentMethod = "pix",
+                paymentSource = source,
+                pendingExpenseId = expId,
+                pendingOperationId = opId,
+                error = null,
+                errorUiText = null
+            )
+        }
+    }
+
+    fun onPixSourceCancelledByUser() {
+        _uiState.update { state ->
+            state.copy(
+                paymentMethod = "pix",
+                paymentSource = null,
+                error = null,
+                errorUiText = null
+            )
+        }
+    }
+
+    fun creditBackForVault(vaultId: String?): BigDecimal {
+        val orig = _uiState.value.originalSettlement ?: return BigDecimal.ZERO
+        if (orig.status == SettlementStatus.ABORTADA) return BigDecimal.ZERO
+        return if (vaultId != null && orig.vaultId == vaultId) orig.vaultAmount else BigDecimal.ZERO
+    }
+
     fun onCardPaymentConfirmed(cardData: CardPaymentData) = _uiState.update { it.copy(cardPaymentData = cardData, paymentMethod = "cartao") }
 
     fun addCardBrand(name: String) {
@@ -434,8 +685,11 @@ class PartMaintenanceViewModel(
                         message = "Tipo de peça '${created.name}' criado!"
                     )
                 }
+            } catch (c: CancellationException) {
+                throw c
             } catch (e: Exception) {
-                _uiState.update { it.copy(error = "Erro ao criar tipo: ${e.message}") }
+                Log.w("PartMaintViewModel", "Erro ao criar tipo de peça: ${e::class.simpleName}")
+                setErrorRes(R.string.maintenance_error_create_type)
             }
         }
     }
@@ -476,8 +730,11 @@ class PartMaintenanceViewModel(
                     )
                 }
                 onSelectProduct(created)
+            } catch (c: CancellationException) {
+                throw c
             } catch (e: Exception) {
-                _uiState.update { it.copy(error = "Erro ao cadastrar produto: ${e.message}") }
+                Log.w("PartMaintViewModel", "Erro ao cadastrar produto: ${e::class.simpleName}")
+                setErrorRes(R.string.maintenance_error_create_product)
             }
         }
     }
@@ -504,8 +761,11 @@ class PartMaintenanceViewModel(
                         message = "Empresa '${created.name}' cadastrada e selecionada!"
                     )
                 }
+            } catch (c: CancellationException) {
+                throw c
             } catch (e: Exception) {
-                _uiState.update { it.copy(error = "Erro ao cadastrar empresa: ${e.message}") }
+                Log.w("PartMaintViewModel", "Erro ao cadastrar empresa: ${e::class.simpleName}")
+                setErrorRes(R.string.maintenance_error_create_company)
             }
         }
     }
@@ -539,19 +799,134 @@ class PartMaintenanceViewModel(
 
         // Se editingPartId for null mas já existir uma peça com este nome (ou targetPartIdForNewCycle), reutiliza o id existente para reiniciar o ciclo
         val partIdToUse = state.editingPartId ?: state.targetPartIdForNewCycle ?: existingPart?.id ?: ""
+        val amountDecimal = state.totalAmountText.toBigDecimalOrNull()
 
         scope.launch {
-            _uiState.update { it.copy(isSaving = true, error = null) }
+            _uiState.update { it.copy(isSaving = true, error = null, errorUiText = null) }
+
+            val isPixWithAmount = state.paymentMethod == "pix" && amountDecimal != null && amountDecimal > BigDecimal.ZERO
+            var activeAccounts = state.availableAccounts.filter { it.active && it.deletedAt == null }
+            if (isPixWithAmount && bankAccountRepository != null) {
+                val (freshAccounts, freshVaults) = loadCostCenterSourcesInternal()
+                _uiState.update { it.copy(availableAccounts = freshAccounts, availableVaults = freshVaults) }
+                activeAccounts = freshAccounts.filter { it.active && it.deletedAt == null }
+            }
+
+            if (isPixWithAmount && activeAccounts.isNotEmpty()) {
+                val source = state.paymentSource
+                if (source == null) {
+                    _uiState.update {
+                        it.copy(
+                            isSaving = false,
+                            errorUiText = UiText.Res(R.string.maintenance_pix_error_source_required),
+                            error = resolveString(R.string.maintenance_pix_error_source_required)
+                        )
+                    }
+                    return@launch
+                }
+
+                if (source.vaultId != null && source.vaultAmount > BigDecimal.ZERO) {
+                    val isRetryOfPendingLocalStep = !state.pendingExpenseId.isNullOrBlank() &&
+                        !state.pendingOperationId.isNullOrBlank() &&
+                        run {
+                            val existing = try {
+                                settlementRepository?.getByExpenseId(state.pendingExpenseId)
+                            } catch (c: CancellationException) {
+                                throw c
+                            } catch (_: Exception) {
+                                null
+                            }
+                            existing != null &&
+                                existing.operationId == state.pendingOperationId &&
+                                existing.status == SettlementStatus.PENDENTE_DESPESA
+                        }
+                    if (!isRetryOfPendingLocalStep) {
+                        val freshBalance = try {
+                            ledgerRepository?.getVaultBalance(source.vaultId)
+                        } catch (c: CancellationException) {
+                            throw c
+                        } catch (e: Exception) {
+                            Log.w("PartMaintViewModel", "Erro ao revalidar saldo: ${e::class.simpleName}")
+                            null
+                        }
+                        if (freshBalance != null) {
+                            val effectiveBalance = freshBalance + creditBackForVault(source.vaultId)
+                            if (effectiveBalance < source.vaultAmount) {
+                                _uiState.update {
+                                    it.copy(
+                                        isSaving = false,
+                                        reopenPixSheetTrigger = it.reopenPixSheetTrigger + 1,
+                                        errorUiText = UiText.Res(R.string.maintenance_pix_error_insufficient_balance),
+                                        error = resolveString(R.string.maintenance_pix_error_insufficient_balance)
+                                    )
+                                }
+                                return@launch
+                            }
+                        }
+                    }
+                }
+            }
 
             var savedExpenseId: String? = state.editingExpenseId
-            val amountDecimal = state.totalAmountText.toBigDecimalOrNull()
+            val saga = maintenancePaymentSaga
+            val source = state.paymentSource
+            val hasLinkedSource = isPixWithAmount && source != null && (source.accountId != null || source.vaultId != null)
+            val hadActiveSettlement = state.originalSettlement != null && state.originalSettlement.status != SettlementStatus.ABORTADA
+            var pixSagaActive = false
+            var activeExpenseIdForSaga = ""
+            var activeOpIdForSaga = ""
+            var createdRemoteExpenseInThisAttempt = false
 
-            // 2. Criar ou Atualizar Registro Financeiro (Expense) se houver valor informado
             if (amountDecimal != null && amountDecimal > BigDecimal.ZERO) {
-                try {
-                    val companyName = state.companies.firstOrNull { it.id == state.selectedCompanyId }?.name
+                val companyName = state.companies.firstOrNull { it.id == state.selectedCompanyId }?.name
+                if (hasLinkedSource && saga != null) {
+                    pixSagaActive = true
+                    val isNewExpense = state.editingExpenseId.isNullOrBlank()
+                    val expId = if (isNewExpense) {
+                        state.pendingExpenseId ?: UUID.randomUUID().toString()
+                    } else {
+                        state.editingExpenseId!!
+                    }
+                    val opId = state.pendingOperationId ?: UUID.randomUUID().toString()
+                    activeExpenseIdForSaga = expId
+                    activeOpIdForSaga = opId
+                    _uiState.update { it.copy(pendingExpenseId = expId, pendingOperationId = opId) }
+
+                    val localResult = if (isNewExpense) {
+                        saga.beginLocalPixPayment(
+                            expenseId = expId,
+                            operationId = opId,
+                            totalAmount = amountDecimal,
+                            source = source,
+                            note = "Manutenção: $trimmedPartName"
+                        )
+                    } else {
+                        saga.applyPixEdit(
+                            expenseId = expId,
+                            operationId = opId,
+                            newTotalAmount = amountDecimal,
+                            source = source,
+                            note = "Manutenção: $trimmedPartName"
+                        )
+                    }
+
+                    if (localResult is LocalStepResult.InsufficientBalance) {
+                        val (freshAccounts, freshVaults) = loadCostCenterSourcesInternal()
+                        _uiState.update {
+                            it.copy(
+                                isSaving = false,
+                                availableAccounts = freshAccounts,
+                                availableVaults = freshVaults,
+                                reopenPixSheetTrigger = it.reopenPixSheetTrigger + 1,
+                                errorUiText = UiText.Res(R.string.maintenance_pix_error_insufficient_balance),
+                                error = resolveString(R.string.maintenance_pix_error_insufficient_balance)
+                            )
+                        }
+                        return@launch
+                    }
+
                     val expense = Expense(
-                        id = state.editingExpenseId ?: "",
+                        id = expId,
                         userId = currentUserId,
                         category = "manutencao",
                         title = "Manutenção: $trimmedPartName",
@@ -564,27 +939,123 @@ class PartMaintenanceViewModel(
                         occurredAt = finalOffsetDateTime,
                         partBrand = state.partBrand.trim().takeIf { it.isNotBlank() },
                         partModel = state.partModel.trim().takeIf { it.isNotBlank() },
-                        companyId = state.selectedCompanyId?.takeIf { it.isNotBlank() },
-                        cardId = state.cardPaymentData?.cardId,
-                        cardBrand = state.cardPaymentData?.cardBrand,
-                        cardOperator = state.cardPaymentData?.cardOperator,
-                        cardDueDay = state.cardPaymentData?.cardDueDay,
-                        installmentGroupId = state.cardPaymentData?.installmentGroupId,
-                        installmentNumber = if (state.cardPaymentData?.isInstallment == true) 1 else null,
-                        installmentTotal = state.cardPaymentData?.installmentTotal
+                        companyId = state.selectedCompanyId?.takeIf { it.isNotBlank() }
                     )
 
-                    if (state.editingExpenseId.isNullOrBlank()) {
-                        val createdExpense = expenseRepository.createExpense(expense)
-                        savedExpenseId = createdExpense.id
-                        // Salva o id no state imediatamente para evitar recriação duplicada em caso de retry
-                        _uiState.update { it.copy(editingExpenseId = savedExpenseId) }
-                    } else {
-                        val updatedExpense = expenseRepository.updateExpense(expense)
-                        savedExpenseId = updatedExpense.id
+                    try {
+                        if (isNewExpense) {
+                            val createdExpense = expenseRepository.createExpense(expense)
+                            savedExpenseId = createdExpense.id.ifBlank { expId }
+                            createdRemoteExpenseInThisAttempt = true
+                        } else {
+                            val updatedExpense = expenseRepository.updateExpense(expense)
+                            savedExpenseId = updatedExpense.id.ifBlank { expId }
+                        }
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (e: Exception) {
+                        if (isNewExpense && MaintenancePaymentSaga.isDuplicateRemoteError(e)) {
+                            val remoteExisting = expenseRepository.getExpenseById(expId)
+                            if (remoteExisting != null) {
+                                savedExpenseId = remoteExisting.id.ifBlank { expId }
+                            } else {
+                                saga.abortAndRevert(
+                                    expenseId = expId,
+                                    reversalOperationId = MaintenancePaymentSaga.derivedOpId("abort", opId)
+                                )
+                                _uiState.update {
+                                    it.copy(
+                                        isSaving = false,
+                                        pendingExpenseId = null,
+                                        pendingOperationId = null,
+                                        errorUiText = UiText.Res(R.string.maintenance_pix_error_save_failed),
+                                        error = resolveString(R.string.maintenance_pix_error_save_failed)
+                                    )
+                                }
+                                return@launch
+                            }
+                        } else if (MaintenancePaymentSaga.isNetworkRemoteError(e)) {
+                            Log.w("PartMaintViewModel", "Erro de rede ao salvar despesa PIX: ${e::class.simpleName}")
+                            _uiState.update {
+                                it.copy(
+                                    isSaving = false,
+                                    errorUiText = UiText.Res(R.string.maintenance_pix_error_network_retry),
+                                    error = resolveString(R.string.maintenance_pix_error_network_retry)
+                                )
+                            }
+                            return@launch
+                        } else {
+                            Log.w("PartMaintViewModel", "Erro definitivo ao salvar despesa PIX: ${e::class.simpleName}")
+                            saga.abortAndRevert(
+                                expenseId = expId,
+                                reversalOperationId = MaintenancePaymentSaga.derivedOpId("abort", opId)
+                            )
+                            _uiState.update {
+                                it.copy(
+                                    isSaving = false,
+                                    pendingExpenseId = null,
+                                    pendingOperationId = null,
+                                    errorUiText = UiText.Res(R.string.maintenance_pix_error_save_failed),
+                                    error = resolveString(R.string.maintenance_pix_error_save_failed)
+                                )
+                            }
+                            return@launch
+                        }
                     }
-                } catch (e: Exception) {
-                    Log.e("PartMaintViewModel", "Erro ao salvar despesa vinculada: ${e.message}", e)
+                } else {
+                    try {
+                        val expense = Expense(
+                            id = state.editingExpenseId ?: "",
+                            userId = currentUserId,
+                            category = "manutencao",
+                            title = "Manutenção: $trimmedPartName",
+                            vendor = companyName,
+                            amount = amountDecimal,
+                            odometerKm = lastChangeKmDecimal.takeIf { it > BigDecimal.ZERO },
+                            description = state.notes.trim().takeIf { it.isNotBlank() },
+                            paymentMethod = state.paymentMethod,
+                            receiptNumber = state.receiptNumber.trim().takeIf { it.isNotBlank() },
+                            occurredAt = finalOffsetDateTime,
+                            partBrand = state.partBrand.trim().takeIf { it.isNotBlank() },
+                            partModel = state.partModel.trim().takeIf { it.isNotBlank() },
+                            companyId = state.selectedCompanyId?.takeIf { it.isNotBlank() },
+                            cardId = state.cardPaymentData?.cardId,
+                            cardBrand = state.cardPaymentData?.cardBrand,
+                            cardOperator = state.cardPaymentData?.cardOperator,
+                            cardDueDay = state.cardPaymentData?.cardDueDay,
+                            installmentGroupId = state.cardPaymentData?.installmentGroupId,
+                            installmentNumber = if (state.cardPaymentData?.isInstallment == true) 1 else null,
+                            installmentTotal = state.cardPaymentData?.installmentTotal
+                        )
+
+                        if (state.editingExpenseId.isNullOrBlank()) {
+                            val createdExpense = expenseRepository.createExpense(expense)
+                            savedExpenseId = createdExpense.id
+                            _uiState.update { it.copy(editingExpenseId = savedExpenseId) }
+                        } else {
+                            val updatedExpense = expenseRepository.updateExpense(expense)
+                            savedExpenseId = updatedExpense.id
+                        }
+
+                        if (!state.editingExpenseId.isNullOrBlank() &&
+                            state.paymentMethod != "pix" &&
+                            hadActiveSettlement &&
+                            saga != null
+                        ) {
+                            saga.abortAndRevert(
+                                expenseId = state.editingExpenseId,
+                                reversalOperationId = MaintenancePaymentSaga.derivedOpId(
+                                    "pix-to-other",
+                                    "${state.editingExpenseId}:${UUID.randomUUID()}"
+                                ),
+                                note = "Estorno por alteração de PIX para ${state.paymentMethod}"
+                            )
+                        }
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (e: Exception) {
+                        Log.w("PartMaintViewModel", "Erro ao salvar despesa vinculada: ${e::class.simpleName}")
+                    }
                 }
             }
 
@@ -602,7 +1073,10 @@ class PartMaintenanceViewModel(
             )
 
             try {
-                val savedPart = partRepository.savePartMaintenance(part)
+                partRepository.savePartMaintenance(part)
+                if (pixSagaActive && saga != null && activeExpenseIdForSaga.isNotBlank()) {
+                    saga.confirm(activeExpenseIdForSaga)
+                }
                 _uiState.update {
                     it.copy(
                         isSaving = false,
@@ -610,13 +1084,47 @@ class PartMaintenanceViewModel(
                         editingPartId = null,
                         editingExpenseId = null,
                         targetPartIdForNewCycle = null,
+                        paymentSource = null,
+                        originalSettlement = null,
+                        pendingExpenseId = null,
+                        pendingOperationId = null,
                         message = if (state.editingPartId != null) "Manutenção atualizada com sucesso!" else "Manutenção lançada com sucesso!"
                     )
                 }
                 loadData()
                 onSuccess()
+            } catch (c: CancellationException) {
+                throw c
             } catch (e: Exception) {
-                _uiState.update { it.copy(isSaving = false, error = "Erro ao salvar manutenção: ${e.message}") }
+                Log.w("PartMaintViewModel", "Erro ao salvar manutenção: ${e::class.simpleName}")
+                if (pixSagaActive && saga != null && activeExpenseIdForSaga.isNotBlank()) {
+                    if (createdRemoteExpenseInThisAttempt) {
+                        try {
+                            expenseRepository.deleteExpense(activeExpenseIdForSaga)
+                        } catch (dc: CancellationException) {
+                            throw dc
+                        } catch (_: Exception) {
+                        }
+                    }
+                    try {
+                        saga.abortAndRevert(
+                            expenseId = activeExpenseIdForSaga,
+                            reversalOperationId = MaintenancePaymentSaga.derivedOpId("abort-part", activeOpIdForSaga)
+                        )
+                    } catch (ac: CancellationException) {
+                        throw ac
+                    } catch (_: Exception) {
+                    }
+                }
+                _uiState.update {
+                    it.copy(
+                        isSaving = false,
+                        pendingExpenseId = null,
+                        pendingOperationId = null,
+                        errorUiText = UiText.Res(R.string.maintenance_error_save_part),
+                        error = resolveString(R.string.maintenance_error_save_part)
+                    )
+                }
             }
         }
     }
@@ -685,6 +1193,23 @@ class PartMaintenanceViewModel(
                             val linkedProduct = matchingPart?.partProductId?.let { prodId ->
                                 _uiState.value.partProducts.firstOrNull { it.id == prodId }
                             }
+                            val loadedSettlement = try {
+                                settlementRepository?.getByExpenseId(exp.id)
+                            } catch (c: CancellationException) {
+                                throw c
+                            } catch (e: Exception) {
+                                Log.w("PartMaintViewModel", "Erro ao carregar settlement: ${e::class.simpleName}")
+                                null
+                            }
+                            val activeSettlement = loadedSettlement?.takeIf { it.status != SettlementStatus.ABORTADA }
+                            val loadedSource = activeSettlement?.let {
+                                PaymentSource(
+                                    accountId = it.accountId,
+                                    vaultId = it.vaultId,
+                                    vaultAmount = it.vaultAmount,
+                                    accountAmount = it.accountAmount
+                                )
+                            }
 
                             _uiState.update {
                                 it.copy(
@@ -705,12 +1230,16 @@ class PartMaintenanceViewModel(
                                     receiptNumber = exp.receiptNumber ?: "",
                                     notes = exp.description ?: "",
                                     paymentMethod = exp.paymentMethod,
-                                    cardPaymentData = cardData
+                                    cardPaymentData = cardData,
+                                    originalSettlement = activeSettlement,
+                                    paymentSource = if (exp.paymentMethod == "pix") loadedSource else null
                                 )
                             }
                         }
+                    } catch (c: CancellationException) {
+                        throw c
                     } catch (e: Exception) {
-                        Log.e("PartMaintViewModel", "Erro ao carregar despesa $itemId: ${e.message}", e)
+                        Log.w("PartMaintViewModel", "Erro ao carregar despesa: ${e::class.simpleName}")
                     }
                 }
             }
@@ -741,14 +1270,23 @@ class PartMaintenanceViewModel(
                     } else {
                         _uiState.update { it.copy(isLoading = false, error = "Erro ao excluir despesa.") }
                     }
+                } catch (c: CancellationException) {
+                    throw c
                 } catch (e: Exception) {
-                    _uiState.update { it.copy(isLoading = false, error = "Erro ao excluir despesa: ${e.message}") }
+                    Log.w("PartMaintViewModel", "Erro ao excluir despesa: ${e::class.simpleName}")
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            errorUiText = UiText.Res(R.string.maintenance_error_delete_expense),
+                            error = resolveString(R.string.maintenance_error_delete_expense)
+                        )
+                    }
                 }
             }
         }
     }
 
     fun clearMessages() {
-        _uiState.update { it.copy(message = null, error = null) }
+        _uiState.update { it.copy(message = null, error = null, errorUiText = null) }
     }
 }

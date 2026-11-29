@@ -106,6 +106,9 @@ interface ExpenseSettlementDao {
     @Query("SELECT * FROM expense_settlements WHERE expense_id = :expenseId AND deleted_at IS NULL LIMIT 1")
     suspend fun getByExpenseId(expenseId: String): ExpenseSettlementEntity?
 
+    @Query("SELECT * FROM expense_settlements WHERE user_id = :userId AND status = 'PENDENTE_DESPESA' AND deleted_at IS NULL ORDER BY created_at ASC")
+    suspend fun getPendingExpenseSettlements(userId: String): List<ExpenseSettlementEntity>
+
     @Query("SELECT * FROM expense_settlements WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): ExpenseSettlementEntity?
 

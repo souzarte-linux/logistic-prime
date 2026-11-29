@@ -343,6 +343,42 @@ class LedgerRepository @Inject constructor(
         return entry
     }
 
+    internal suspend fun registrarAjustePositivoInTransaction(
+        db: CostCenterDatabase,
+        userId: String,
+        refType: LedgerRefType,
+        refId: String,
+        vaultId: String,
+        amount: BigDecimal,
+        occurredAt: Instant,
+        note: String?,
+        operationId: String
+    ): LedgerEntry? {
+        val normalizedAmount = amount.money()
+        require(normalizedAmount > BigDecimal.ZERO) { "Valor do ajuste positivo deve ser maior que zero" }
+
+        val ledgerDao = db.vaultLedgerDao()
+        if (ledgerDao.existsByOperationId(operationId)) return null
+
+        val entry = LedgerEntry(
+            id = UUID.randomUUID().toString(),
+            userId = userId,
+            vaultId = vaultId,
+            operationId = operationId,
+            leg = 0,
+            entryType = LedgerEntryType.AJUSTE,
+            amount = normalizedAmount,
+            occurredAt = occurredAt,
+            refType = refType,
+            refId = refId,
+            note = note,
+            createdAt = Instant.now(),
+            syncState = SyncState.PENDENTE
+        )
+        insertLedgerAndOutbox(db, entry)
+        return entry
+    }
+
     suspend fun estornar(
         entryId: String,
         occurredAt: Instant = Instant.now(),
@@ -401,13 +437,13 @@ class LedgerRepository @Inject constructor(
         occurredAt: Instant = Instant.now(),
         note: String? = null,
         operationId: String = UUID.randomUUID().toString()
-    ): LedgerEntry? {
+    ): List<LedgerEntry> {
         val userId = requireUserId()
         val db = localDatabaseProvider.current()
         val inserted = db.withTransaction {
             estornarPorReferenciaInTransaction(db, userId, refType, refId, occurredAt, note, operationId)
         }
-        if (inserted != null) {
+        if (inserted.isNotEmpty()) {
             notifyAfterMutation(syncScheduler)
         }
         return inserted
@@ -421,35 +457,41 @@ class LedgerRepository @Inject constructor(
         occurredAt: Instant,
         note: String?,
         operationId: String
-    ): LedgerEntry? {
+    ): List<LedgerEntry> {
         val ledgerDao = db.vaultLedgerDao()
-        if (ledgerDao.existsByOperationId(operationId)) return null
-
         val entries = ledgerDao.getEntriesByReference(refType.key, refId)
-        if (entries.isEmpty()) return null
+        if (entries.isEmpty()) return emptyList()
 
-        val net = entries.fold(BigDecimal.ZERO) { acc, entry -> acc + entry.amount }.money()
-        if (net.compareTo(BigDecimal.ZERO) == 0) return null
+        val created = mutableListOf<LedgerEntry>()
+        val now = Instant.now()
+        entries.groupBy { it.vaultId }.forEach { (vaultId, vaultEntries) ->
+            val net = vaultEntries.fold(BigDecimal.ZERO) { acc, entry -> acc + entry.amount }.money()
+            if (net.compareTo(BigDecimal.ZERO) == 0) return@forEach
 
-        val lastEntry = entries.last()
-        val reversal = LedgerEntry(
-            id = UUID.randomUUID().toString(),
-            userId = userId,
-            vaultId = lastEntry.vaultId,
-            operationId = operationId,
-            leg = 0,
-            entryType = LedgerEntryType.ESTORNO,
-            amount = net.negate().money(),
-            occurredAt = occurredAt,
-            refType = refType,
-            refId = refId,
-            reversesEntryId = lastEntry.id,
-            note = note ?: "Estorno por referência ${refType.key}:$refId",
-            createdAt = Instant.now(),
-            syncState = SyncState.PENDENTE
-        )
-        insertLedgerAndOutbox(db, reversal)
-        return reversal
+            val derivedOperationId = UUID.nameUUIDFromBytes("$operationId|$vaultId".toByteArray()).toString()
+            if (ledgerDao.existsByOperationId(derivedOperationId)) return@forEach
+
+            val lastEntry = vaultEntries.last()
+            val reversal = LedgerEntry(
+                id = UUID.randomUUID().toString(),
+                userId = userId,
+                vaultId = vaultId,
+                operationId = derivedOperationId,
+                leg = 0,
+                entryType = LedgerEntryType.ESTORNO,
+                amount = net.negate().money(),
+                occurredAt = occurredAt,
+                refType = refType,
+                refId = refId,
+                reversesEntryId = lastEntry.id,
+                note = note ?: "Estorno por referência ${refType.key}:$refId",
+                createdAt = now,
+                syncState = SyncState.PENDENTE
+            )
+            insertLedgerAndOutbox(db, reversal)
+            created.add(reversal)
+        }
+        return created
     }
 
     private suspend fun insertLedgerAndOutbox(db: CostCenterDatabase, entry: LedgerEntry) {

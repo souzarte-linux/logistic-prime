@@ -37,4 +37,40 @@ object PaymentSplitCalculator {
             accountAmount = accountAmount
         )
     }
+
+    /**
+     * Regra R10 + R13 — Edição de despesa PIX na mesma caixinha:
+     * - Valor menor: reduz primeiro a parte da conta e só depois a da caixinha.
+     * - Valor maior: o acréscimo usa R13 (caixinha até o saldo disponível atual, restante na conta).
+     */
+    fun recalculateOnAmountChange(
+        originalVaultAmount: BigDecimal,
+        originalAccountAmount: BigDecimal,
+        newTotal: BigDecimal,
+        currentVaultBalance: BigDecimal
+    ): PaymentSplit {
+        val safeVault = originalVaultAmount.max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP)
+        val safeAccount = originalAccountAmount.max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP)
+        val originalTotal = (safeVault + safeAccount).setScale(2, RoundingMode.HALF_UP)
+        val safeNewTotal = newTotal.max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP)
+
+        return when {
+            safeNewTotal == originalTotal -> PaymentSplit(safeVault, safeAccount)
+            safeNewTotal < originalTotal -> {
+                val reduction = (originalTotal - safeNewTotal).setScale(2, RoundingMode.HALF_UP)
+                val newAccount = (safeAccount - reduction).max(zero).setScale(2, RoundingMode.HALF_UP)
+                val remainingReduction = (reduction - safeAccount).max(zero).setScale(2, RoundingMode.HALF_UP)
+                val newVault = (safeVault - remainingReduction).max(zero).setScale(2, RoundingMode.HALF_UP)
+                PaymentSplit(vaultAmount = newVault, accountAmount = newAccount)
+            }
+            else -> {
+                val extra = (safeNewTotal - originalTotal).setScale(2, RoundingMode.HALF_UP)
+                val extraSplit = split(total = extra, vaultBalance = currentVaultBalance)
+                PaymentSplit(
+                    vaultAmount = (safeVault + extraSplit.vaultAmount).setScale(2, RoundingMode.HALF_UP),
+                    accountAmount = (safeAccount + extraSplit.accountAmount).setScale(2, RoundingMode.HALF_UP)
+                )
+            }
+        }
+    }
 }
