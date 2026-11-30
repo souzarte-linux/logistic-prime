@@ -1,5 +1,6 @@
 package com.fernando.centraldomotorista.ui.components
 
+import android.content.Context
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -14,13 +15,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.fernando.centraldomotorista.R
+import com.fernando.centraldomotorista.data.model.Expense
 import com.fernando.centraldomotorista.data.model.TransactionItem
+import com.fernando.centraldomotorista.data.model.TransactionPaymentSummary
 import com.fernando.centraldomotorista.data.model.TransactionSourceType
 import com.fernando.centraldomotorista.data.model.TransactionType
 import com.fernando.centraldomotorista.ui.theme.BlueInfo
@@ -32,6 +38,57 @@ import java.text.NumberFormat
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+internal data class PaymentMethodDisplay(
+    val label: String,
+    val vaultDetail: String? = null,
+    val accountDetail: String? = null
+)
+
+internal fun resolvePaymentMethodDisplay(
+    context: Context,
+    expense: Expense,
+    paymentSummary: TransactionPaymentSummary?
+): PaymentMethodDisplay {
+    val defaultLabel = expense.paymentMethod.uppercase()
+    if (!expense.paymentMethod.equals("pix", ignoreCase = true) || paymentSummary == null) {
+        return PaymentMethodDisplay(label = defaultLabel)
+    }
+
+    val hasVault = paymentSummary.vaultAmount > BigDecimal.ZERO
+    val hasAccount = paymentSummary.accountAmount > BigDecimal.ZERO
+
+    return when {
+        hasVault && hasAccount -> {
+            val vaultFormatted = paymentSummary.vaultAmount.formatCurrency()
+            val accountFormatted = paymentSummary.accountAmount.formatCurrency()
+            val vaultText = paymentSummary.vaultName?.takeIf { it.isNotBlank() }?.let {
+                context.getString(R.string.payment_detail_name_and_amount, it, vaultFormatted)
+            } ?: vaultFormatted
+            val accountText = paymentSummary.accountName?.takeIf { it.isNotBlank() }?.let {
+                context.getString(R.string.payment_detail_name_and_amount, it, accountFormatted)
+            } ?: accountFormatted
+            PaymentMethodDisplay(
+                label = context.getString(R.string.payment_method_pix_plus_bank_account),
+                vaultDetail = vaultText,
+                accountDetail = accountText
+            )
+        }
+        hasVault -> {
+            PaymentMethodDisplay(
+                label = context.getString(R.string.payment_method_pix_vault_only),
+                vaultDetail = paymentSummary.vaultName?.takeIf { it.isNotBlank() }
+            )
+        }
+        hasAccount -> {
+            PaymentMethodDisplay(
+                label = context.getString(R.string.payment_method_pix_bank_account_only),
+                accountDetail = paymentSummary.accountName?.takeIf { it.isNotBlank() }
+            )
+        }
+        else -> PaymentMethodDisplay(label = defaultLabel)
+    }
+}
 
 private fun BigDecimal.formatCurrency(): String {
     val formatter = NumberFormat.getCurrencyInstance(Locale("pt", "BR"))
@@ -309,8 +366,26 @@ fun TransactionDetailsDialog(
 
                         // Forma de Pagamento
                         if (expense != null) {
+                            val context = LocalContext.current
+                            val paymentDisplay = resolvePaymentMethodDisplay(
+                                context = context,
+                                expense = expense,
+                                paymentSummary = transaction.paymentSummary
+                            )
                             DetailSection(title = "PAGAMENTO & DOCUMENTO", icon = Icons.Default.CreditCard, accentColor = categoryColor) {
-                                DetailRow(label = "Forma de Pagamento", value = expense.paymentMethod.uppercase())
+                                DetailRow(label = "Forma de Pagamento", value = paymentDisplay.label)
+                                if (!paymentDisplay.vaultDetail.isNullOrBlank()) {
+                                    DetailRow(
+                                        label = stringResource(R.string.payment_detail_vault_label),
+                                        value = paymentDisplay.vaultDetail
+                                    )
+                                }
+                                if (!paymentDisplay.accountDetail.isNullOrBlank()) {
+                                    DetailRow(
+                                        label = stringResource(R.string.payment_detail_account_label),
+                                        value = paymentDisplay.accountDetail
+                                    )
+                                }
                                 if (expense.installmentTotal != null && expense.installmentTotal > 1) {
                                     DetailRow(label = "Parcelamento", value = "${expense.installmentNumber ?: 1} de ${expense.installmentTotal}")
                                 }

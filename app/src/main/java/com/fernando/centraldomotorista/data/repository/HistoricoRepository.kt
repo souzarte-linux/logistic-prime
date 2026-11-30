@@ -1,15 +1,23 @@
 package com.fernando.centraldomotorista.data.repository
 
 import android.util.Log
+import com.fernando.centraldomotorista.LogisticPrimeApplication
 import com.fernando.centraldomotorista.data.model.*
 import com.fernando.centraldomotorista.data.remote.RetrofitClient
 import com.fernando.centraldomotorista.data.remote.api.BillingCycleApi
 import com.fernando.centraldomotorista.data.remote.dto.toDomain
+import com.fernando.centraldomotorista.data.repository.costcenter.BankAccountRepository
+import com.fernando.centraldomotorista.data.repository.costcenter.SettlementRepository
+import com.fernando.centraldomotorista.data.repository.costcenter.VaultRepository
+import com.fernando.centraldomotorista.di.CostCenterEntryPoint
 import com.fernando.centraldomotorista.util.AppDataSync
 import com.fernando.centraldomotorista.util.EarningsCalculator
+import dagger.hilt.android.EntryPointAccessors
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.math.BigDecimal
 import java.time.ZoneId
@@ -24,8 +32,23 @@ open class HistoricoRepository(
     private val profileRepository: ProfileRepository = ProfileRepository(),
     private val billingCycleApi: BillingCycleApi = RetrofitClient.billingCycleApi,
     private val partnerSessionRepository: DeliveryPartnerSessionRepository = DeliveryPartnerSessionRepository(),
-    private val partnerRepository: DeliveryPartnerRepository = DeliveryPartnerRepository()
+    private val partnerRepository: DeliveryPartnerRepository = DeliveryPartnerRepository(),
+    private val settlementRepositoryParam: SettlementRepository? = null,
+    private val bankAccountRepositoryParam: BankAccountRepository? = null,
+    private val vaultRepositoryParam: VaultRepository? = null
 ) {
+    private val costCenterEntryPoint: CostCenterEntryPoint? by lazy {
+        LogisticPrimeApplication.appContext?.let { ctx ->
+            runCatching { EntryPointAccessors.fromApplication(ctx, CostCenterEntryPoint::class.java) }.getOrNull()
+        }
+    }
+    private val settlementRepository: SettlementRepository?
+        get() = settlementRepositoryParam ?: costCenterEntryPoint?.settlementRepository()
+    private val bankAccountRepository: BankAccountRepository?
+        get() = bankAccountRepositoryParam ?: costCenterEntryPoint?.bankAccountRepository()
+    private val vaultRepository: VaultRepository?
+        get() = vaultRepositoryParam ?: costCenterEntryPoint?.vaultRepository()
+
     private val timeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale("pt", "BR"))
 
     open suspend fun loadHistoricoData(userId: String): Pair<Profile, List<TransactionItem>> = withContext(Dispatchers.IO) {
@@ -92,8 +115,40 @@ open class HistoricoRepository(
             val partnersDeferred = async {
                 try {
                     partnerRepository.getDeliveryPartners(userId)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     Log.e("HistoricoRepo", "Erro ao buscar delivery_partners: ${e.message}", e)
+                    emptyList()
+                }
+            }
+            val settlementsDeferred = async {
+                try {
+                    settlementRepository?.observeAll()?.first().orEmpty()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w("HistoricoRepo", "Falha ao buscar settlements: ${e::class.simpleName}")
+                    emptyList()
+                }
+            }
+            val accountsDeferred = async {
+                try {
+                    bankAccountRepository?.observeAll()?.first().orEmpty()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w("HistoricoRepo", "Falha ao buscar contas bancárias: ${e::class.simpleName}")
+                    emptyList()
+                }
+            }
+            val vaultsDeferred = async {
+                try {
+                    vaultRepository?.observeAll()?.first().orEmpty()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w("HistoricoRepo", "Falha ao buscar caixinhas: ${e::class.simpleName}")
                     emptyList()
                 }
             }
@@ -106,11 +161,17 @@ open class HistoricoRepository(
             val billingCycles = billingCyclesDeferred.await()
             val partnerSessions = partnerSessionsDeferred.await()
             val partners = partnersDeferred.await()
+            val settlements = settlementsDeferred.await()
+            val accountsMap = accountsDeferred.await().associateBy { it.id }
+            val vaultsMap = vaultsDeferred.await().associateBy { it.id }
 
             val platformsMap = platforms.associate { it.id to it.name }
             val cycleMap = billingCycles.associate { it.id to it.status }
             val sessionByExpenseId = partnerSessions.filter { !it.expenseId.isNullOrBlank() }.associateBy { it.expenseId!! }
             val partnersMap = partners.associateBy { it.id }
+            val activeSettlementByExpenseId = settlements
+                .filter { it.deletedAt == null && it.status != SettlementStatus.ABORTADA }
+                .associateBy { it.expenseId }
 
             val transactions = mutableListOf<TransactionItem>()
 
@@ -230,6 +291,16 @@ open class HistoricoRepository(
                     meta1 = "$pCount Entregue${if (pCount == 1) "" else "s"}"
                 }
 
+                val settlement = activeSettlementByExpenseId[e.id]
+                val paymentSummary = settlement?.let { s ->
+                    TransactionPaymentSummary(
+                        vaultAmount = s.vaultAmount,
+                        accountAmount = s.accountAmount,
+                        vaultName = s.vaultId?.let { vaultsMap[it]?.name },
+                        accountName = s.accountId?.let { accountsMap[it]?.name }
+                    )
+                }
+
                 transactions.add(
                     TransactionItem(
                         id = e.id,
@@ -248,7 +319,8 @@ open class HistoricoRepository(
                         subtractRoutes = false,
                         rawExpense = e,
                         rawPartnerSession = linkedSession,
-                        rawPartner = linkedPartner
+                        rawPartner = linkedPartner,
+                        paymentSummary = paymentSummary
                     )
                 )
             }

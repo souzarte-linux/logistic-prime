@@ -222,4 +222,12 @@
     <string name="maintenance_error_create_type">Não foi possível criar o tipo de peça.</string>
     <string name="maintenance_error_create_product">Não foi possível cadastrar o produto.</string>
     <string name="maintenance_error_create_company">Não foi possível cadastrar a empresa.</string>
+
+    <!-- Detalhes da Transação - Pagamento PIX / Conta -->
+    <string name="payment_method_pix_plus_bank_account">PIX + Conta Banco</string>
+    <string name="payment_method_pix_vault_only">PIX (Caixinha)</string>
+    <string name="payment_method_pix_bank_account_only">PIX (Conta Banco)</string>
+    <string name="payment_detail_vault_label">Caixinha</string>
+    <string name="payment_detail_account_label">Conta Bancária</string>
+    <string name="payment_detail_name_and_amount">%1$s (%2$s)</string>
 </resources>
