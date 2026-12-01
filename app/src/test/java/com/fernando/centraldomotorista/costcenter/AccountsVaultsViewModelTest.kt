@@ -366,27 +366,27 @@ class AccountsVaultsViewModelTest {
 
     @Test
     fun `chip de sync reflete o outbox`() = runTest {
-        viewModel.uiState.test {
+        viewModel.uiState.map { it.syncStatus }.distinctUntilChanged().test {
             val initial = awaitItem()
-            assertEquals(SyncChipStatus.Synced, initial.syncStatus)
+            assertEquals(SyncChipStatus.Synced, initial)
 
             // Uma escrita cria item pendente no outbox
             viewModel.saveAccount(null, "Conta Sync", null, null, null, null, null)
-            val pendingState = expectMostRecentItem()
-            assertTrue(pendingState.syncStatus is SyncChipStatus.Pending)
-            assertEquals(1, (pendingState.syncStatus as SyncChipStatus.Pending).count)
+            val pendingStatus = awaitItem()
+            assertTrue(pendingStatus is SyncChipStatus.Pending)
+            assertEquals(1, (pendingStatus as SyncChipStatus.Pending).count)
 
             // Simula falha no outbox
             val outboxItem = db.outboxDao().getAll().first()
             db.outboxDao().updateAttempts(outboxItem.id, attempts = 8, lastError = "Erro de rede", lastAttemptAt = 1000L)
-            val failedState = awaitItem()
-            assertTrue(failedState.syncStatus is SyncChipStatus.Failed)
-            assertEquals(1, (failedState.syncStatus as SyncChipStatus.Failed).count)
+            val failedStatus = awaitItem()
+            assertTrue(failedStatus is SyncChipStatus.Failed)
+            assertEquals(1, (failedStatus as SyncChipStatus.Failed).count)
 
             // Limpa outbox -> volta para Synced
             db.outboxDao().clear()
-            val syncedState = awaitItem()
-            assertEquals(SyncChipStatus.Synced, syncedState.syncStatus)
+            val syncedStatus = awaitItem()
+            assertEquals(SyncChipStatus.Synced, syncedStatus)
         }
     }
 
