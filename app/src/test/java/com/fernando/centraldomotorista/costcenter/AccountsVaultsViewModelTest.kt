@@ -2,6 +2,9 @@ package com.fernando.centraldomotorista.costcenter
 
 import android.app.Application
 import android.content.Context
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import app.cash.turbine.test
 import com.fernando.centraldomotorista.R
@@ -29,47 +32,55 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.math.BigDecimal
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
 class AccountsVaultsViewModelTest {
 
-    private val testDispatcher = UnconfinedTestDispatcher()
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule()
+
     private lateinit var context: Context
+    private lateinit var dbExecutor: ExecutorService
     private lateinit var db: CostCenterDatabase
     private lateinit var userSession: FakeUserSession
     private lateinit var bankAccountRepository: BankAccountRepository
     private lateinit var vaultRepository: VaultRepository
     private lateinit var ledgerRepository: LedgerRepository
     private lateinit var settingsRepository: CostCenterSettingsRepository
+    private lateinit var viewModelStore: ViewModelStore
     private lateinit var viewModel: AccountsVaultsViewModel
 
     private val userId = "usr-vm-test-1"
+    private var vmSequence = 0
 
     @Before
     fun setup() {
-        Dispatchers.setMain(testDispatcher)
         context = ApplicationProvider.getApplicationContext()
-        db = createInMemoryCostCenterDb(context)
+        dbExecutor = Executors.newSingleThreadExecutor()
+        db = createInMemoryCostCenterDb(
+            context = context,
+            queryExecutor = dbExecutor,
+            transactionExecutor = dbExecutor
+        )
+        db.openHelper.writableDatabase
         userSession = FakeUserSession(userId)
         val dbProvider = FakeLocalDatabaseProvider(db)
         val syncScheduler = createTestSyncScheduler(context)
@@ -78,26 +89,59 @@ class AccountsVaultsViewModelTest {
         vaultRepository = VaultRepository(dbProvider, userSession, syncScheduler)
         ledgerRepository = LedgerRepository(dbProvider, userSession, syncScheduler)
         settingsRepository = CostCenterSettingsRepository(dbProvider, userSession, syncScheduler)
+        viewModelStore = ViewModelStore()
 
-        viewModel = AccountsVaultsViewModel(
-            bankAccountRepository = bankAccountRepository,
-            vaultRepository = vaultRepository,
-            ledgerRepository = ledgerRepository,
-            settingsRepository = settingsRepository,
-            localDatabaseProvider = dbProvider,
-            userSession = userSession,
+        viewModel = createViewModel(
+            session = userSession,
+            dbProvider = dbProvider,
             syncScheduler = syncScheduler
         )
     }
 
     @After
     fun tearDown() {
-        db.close()
-        Dispatchers.resetMain()
+        if (::viewModelStore.isInitialized) {
+            runCatching { viewModelStore.clear() }
+        }
+        if (::dbExecutor.isInitialized) {
+            runCatching {
+                dbExecutor.shutdown()
+                if (!dbExecutor.awaitTermination(2, TimeUnit.SECONDS)) {
+                    dbExecutor.shutdownNow()
+                    dbExecutor.awaitTermination(2, TimeUnit.SECONDS)
+                }
+            }
+        }
+        if (::db.isInitialized) {
+            runCatching { db.close() }
+        }
+    }
+
+    private fun createViewModel(
+        session: UserSession = userSession,
+        dbProvider: FakeLocalDatabaseProvider = FakeLocalDatabaseProvider(db),
+        syncScheduler: com.fernando.centraldomotorista.sync.SyncScheduler = createTestSyncScheduler(context)
+    ): AccountsVaultsViewModel {
+        val factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                return AccountsVaultsViewModel(
+                    bankAccountRepository = bankAccountRepository,
+                    vaultRepository = vaultRepository,
+                    ledgerRepository = ledgerRepository,
+                    settingsRepository = settingsRepository,
+                    localDatabaseProvider = dbProvider,
+                    userSession = session,
+                    syncScheduler = syncScheduler
+                ) as T
+            }
+        }
+        vmSequence += 1
+        return ViewModelProvider(viewModelStore, factory)["vm-$vmSequence", AccountsVaultsViewModel::class.java]
     }
 
     @Test
-    fun `conta sem apelido e rejeitada`() = runTest {
+    fun `conta sem apelido e rejeitada`() = runTest(mainDispatcherRule.testDispatcher) {
         val outcome = viewModel.saveAccount(
             existing = null,
             name = "   ",
@@ -117,7 +161,7 @@ class AccountsVaultsViewModelTest {
     }
 
     @Test
-    fun `conta com mais de 6 digitos e rejeitada`() = runTest {
+    fun `conta com mais de 6 digitos e rejeitada`() = runTest(mainDispatcherRule.testDispatcher) {
         val outcome = viewModel.saveAccount(
             existing = null,
             name = "Nubank",
@@ -137,7 +181,7 @@ class AccountsVaultsViewModelTest {
     }
 
     @Test
-    fun `so uma caixinha de desgaste por vez`() = runTest {
+    fun `so uma caixinha de desgaste por vez`() = runTest(mainDispatcherRule.testDispatcher) {
         val r1 = viewModel.saveVault(
             existing = null,
             accountId = null,
@@ -175,7 +219,7 @@ class AccountsVaultsViewModelTest {
     }
 
     @Test
-    fun `transferencia para a mesma caixinha e rejeitada`() = runTest {
+    fun `transferencia para a mesma caixinha e rejeitada`() = runTest(mainDispatcherRule.testDispatcher) {
         viewModel.saveVault(
             existing = null,
             accountId = null,
@@ -203,7 +247,7 @@ class AccountsVaultsViewModelTest {
     }
 
     @Test
-    fun `ajuste saldo 105 para 100 grava menos 5 e diferenca zero nao grava`() = runTest {
+    fun `ajuste saldo 105 para 100 grava menos 5 e diferenca zero nao grava`() = runTest(mainDispatcherRule.testDispatcher) {
         viewModel.saveVault(
             existing = null,
             accountId = null,
@@ -248,7 +292,7 @@ class AccountsVaultsViewModelTest {
     }
 
     @Test
-    fun `retirada acima do saldo e rejeitada com mensagem do saldo maximo`() = runTest {
+    fun `retirada acima do saldo e rejeitada com mensagem do saldo maximo`() = runTest(mainDispatcherRule.testDispatcher) {
         val balance = BigDecimal("80.00")
         viewModel.saveVault(
             existing = null,
@@ -277,7 +321,7 @@ class AccountsVaultsViewModelTest {
     }
 
     @Test
-    fun `transferencia acima do saldo e rejeitada`() = runTest {
+    fun `transferencia acima do saldo e rejeitada`() = runTest(mainDispatcherRule.testDispatcher) {
         val balance = BigDecimal("40.00")
         viewModel.saveVault(null, null, "Origem", VaultPurpose.OUTRO, balance, null, false)
         viewModel.saveVault(null, null, "Destino", VaultPurpose.OUTRO, BigDecimal.ZERO, null, false)
@@ -303,7 +347,7 @@ class AccountsVaultsViewModelTest {
     }
 
     @Test
-    fun `ajuste para saldo negativo e rejeitado`() = runTest {
+    fun `ajuste para saldo negativo e rejeitado`() = runTest(mainDispatcherRule.testDispatcher) {
         viewModel.saveVault(null, null, "Garagem", VaultPurpose.GARAGEM, BigDecimal("50.00"), null, false)
         val vault = viewModel.uiState.first { it.vaults.isNotEmpty() }.vaults.first()
 
@@ -322,7 +366,7 @@ class AccountsVaultsViewModelTest {
     }
 
     @Test
-    fun `arquivar em vez de excluir quando ha referencia`() = runTest {
+    fun `arquivar em vez de excluir quando ha referencia`() = runTest(mainDispatcherRule.testDispatcher) {
         viewModel.saveAccount(null, "Conta Ref", "Inter", null, "4321", AccountType.CORRENTE, null)
         val account = viewModel.uiState.first { it.accounts.isNotEmpty() }.accounts.first()
 
@@ -347,7 +391,7 @@ class AccountsVaultsViewModelTest {
     }
 
     @Test
-    fun `reenvio com o mesmo operationId nao duplica`() = runTest {
+    fun `reenvio com o mesmo operationId nao duplica`() = runTest(mainDispatcherRule.testDispatcher) {
         viewModel.saveVault(null, null, "Óleo", VaultPurpose.MANUTENCAO, BigDecimal.ZERO, null, false)
         val vault = viewModel.uiState.first { it.vaults.isNotEmpty() }.vaults.first()
 
@@ -365,7 +409,7 @@ class AccountsVaultsViewModelTest {
     }
 
     @Test
-    fun `chip de sync reflete o outbox`() = runTest {
+    fun `chip de sync reflete o outbox`() = runTest(mainDispatcherRule.testDispatcher) {
         viewModel.uiState.map { it.syncStatus }.distinctUntilChanged().test {
             val initial = awaitItem()
             assertEquals(SyncChipStatus.Synced, initial)
@@ -391,21 +435,8 @@ class AccountsVaultsViewModelTest {
     }
 
     @Test
-    fun `atualizacao do banco preserva snackbarMessage e syncStatus`() = runTest {
-        val standardDispatcher = StandardTestDispatcher(testScheduler)
-        Dispatchers.setMain(standardDispatcher)
-        val dbProvider = FakeLocalDatabaseProvider(db)
-        val syncScheduler = createTestSyncScheduler(context)
-        val localVm = AccountsVaultsViewModel(
-            bankAccountRepository = bankAccountRepository,
-            vaultRepository = vaultRepository,
-            ledgerRepository = ledgerRepository,
-            settingsRepository = settingsRepository,
-            localDatabaseProvider = dbProvider,
-            userSession = userSession,
-            syncScheduler = syncScheduler
-        )
-        advanceUntilIdle()
+    fun `atualizacao do banco preserva snackbarMessage e syncStatus`() = runTest(mainDispatcherRule.testDispatcher) {
+        val localVm = createViewModel()
 
         // Dispara uma gravação via ViewModel (que atualiza snackbarMessage e enfileira no outbox -> Pending(1))
         localVm.saveVault(
@@ -417,15 +448,17 @@ class AccountsVaultsViewModelTest {
             goalAmount = null,
             isMaintenanceVault = false
         )
-        advanceUntilIdle()
+        val state = localVm.uiState.first {
+            it.snackbarMessage != null && it.syncStatus is SyncChipStatus.Pending
+        }
 
-        assertNotNull(localVm.uiState.value.snackbarMessage)
-        assertTrue(localVm.uiState.value.syncStatus is SyncChipStatus.Pending)
-        assertEquals(1, (localVm.uiState.value.syncStatus as SyncChipStatus.Pending).count)
+        assertNotNull(state.snackbarMessage)
+        assertTrue(state.syncStatus is SyncChipStatus.Pending)
+        assertEquals(1, (state.syncStatus as SyncChipStatus.Pending).count)
     }
 
     @Test
-    fun `falha transitoria no outbox conta como Pending e so MAX_ATTEMPTS vira Failed`() = runTest {
+    fun `falha transitoria no outbox conta como Pending e so MAX_ATTEMPTS vira Failed`() = runTest(mainDispatcherRule.testDispatcher) {
         viewModel.uiState.map { it.syncStatus }.distinctUntilChanged().test {
             assertEquals(SyncChipStatus.Synced, awaitItem())
 
@@ -456,7 +489,7 @@ class AccountsVaultsViewModelTest {
     }
 
     @Test
-    fun `retrySync zera apenas item permanente e mantem item transitorio intacto`() = runTest {
+    fun `retrySync zera apenas item permanente e mantem item transitorio intacto`() = runTest(mainDispatcherRule.testDispatcher) {
         val transientItem = OutboxEntity(
             id = "out-transient-keep",
             tableName = "bank_accounts",
@@ -498,7 +531,7 @@ class AccountsVaultsViewModelTest {
     }
 
     @Test
-    fun `erro no fluxo de sync emite Unknown`() = runTest {
+    fun `erro no fluxo de sync emite Unknown`() = runTest(mainDispatcherRule.testDispatcher) {
         val throwingSession = object : UserSession {
             override val userIdFlow: Flow<String?> = flow {
                 throw IllegalStateException("Falha ao ler sessão")
@@ -506,17 +539,7 @@ class AccountsVaultsViewModelTest {
 
             override fun currentUserId(): String? = null
         }
-        val dbProvider = FakeLocalDatabaseProvider(db)
-        val syncScheduler = createTestSyncScheduler(context)
-        val vm = AccountsVaultsViewModel(
-            bankAccountRepository = bankAccountRepository,
-            vaultRepository = vaultRepository,
-            ledgerRepository = ledgerRepository,
-            settingsRepository = settingsRepository,
-            localDatabaseProvider = dbProvider,
-            userSession = throwingSession,
-            syncScheduler = syncScheduler
-        )
+        val vm = createViewModel(session = throwingSession)
 
         assertEquals(SyncChipStatus.Unknown, vm.uiState.value.syncStatus)
     }

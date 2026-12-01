@@ -35,9 +35,17 @@ internal class FailingLocalDatabaseProvider(
     override fun current(): CostCenterDatabase = throw errorFactory()
 }
 
-internal fun createInMemoryCostCenterDb(context: Context): CostCenterDatabase =
+internal fun createInMemoryCostCenterDb(
+    context: Context,
+    queryExecutor: java.util.concurrent.Executor? = null,
+    transactionExecutor: java.util.concurrent.Executor? = null
+): CostCenterDatabase =
     Room.inMemoryDatabaseBuilder(context, CostCenterDatabase::class.java)
         .allowMainThreadQueries()
+        .apply {
+            if (queryExecutor != null) setQueryExecutor(queryExecutor)
+            if (transactionExecutor != null) setTransactionExecutor(transactionExecutor)
+        }
         .build()
 
 internal fun createTestSyncScheduler(context: Context): SyncScheduler {
