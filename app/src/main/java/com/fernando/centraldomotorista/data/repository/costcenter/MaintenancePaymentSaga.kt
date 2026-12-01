@@ -266,6 +266,107 @@ class MaintenancePaymentSaga @Inject constructor(
         }
     }
 
+    suspend fun revertPixEdit(
+        previousSettlement: ExpenseSettlement,
+        appliedSource: PaymentSource,
+        reversalOperationId: String,
+        note: String? = null
+    ) {
+        val userId = userSession.currentUserId()
+        val now = nowProvider()
+        val db = localDatabaseProvider.current()
+        var changed = false
+        db.withTransaction {
+            val existing = db.expenseSettlementDao().getByExpenseId(previousSettlement.expenseId)?.toDomain()
+            val effectiveUserId = userId ?: existing?.userId ?: previousSettlement.userId
+            val effectiveNote = note ?: "Reversão de edição PIX cancelada"
+
+            if (appliedSource.vaultId == previousSettlement.vaultId) {
+                if (appliedSource.vaultId != null) {
+                    val delta = (appliedSource.vaultAmount - previousSettlement.vaultAmount)
+                        .setScale(2, RoundingMode.HALF_UP)
+                    if (delta > BigDecimal.ZERO) {
+                        val adj = ledgerRepository.registrarAjustePositivoInTransaction(
+                            db = db,
+                            userId = effectiveUserId,
+                            refType = LedgerRefType.DESPESA,
+                            refId = previousSettlement.expenseId,
+                            vaultId = appliedSource.vaultId,
+                            amount = delta,
+                            occurredAt = now,
+                            note = effectiveNote,
+                            operationId = derivedOpId(reversalOperationId, "undo-delta-up")
+                        )
+                        if (adj != null) changed = true
+                    } else if (delta < BigDecimal.ZERO) {
+                        val deb = ledgerRepository.registrarPagamentoInTransaction(
+                            db = db,
+                            userId = effectiveUserId,
+                            refType = LedgerRefType.DESPESA,
+                            refId = previousSettlement.expenseId,
+                            vaultId = appliedSource.vaultId,
+                            vaultAmount = delta.abs(),
+                            occurredAt = now,
+                            note = effectiveNote,
+                            operationId = derivedOpId(reversalOperationId, "undo-delta-down")
+                        )
+                        if (deb != null) changed = true
+                    }
+                }
+            } else {
+                if (appliedSource.vaultId != null && appliedSource.vaultAmount > BigDecimal.ZERO) {
+                    val adj = ledgerRepository.registrarAjustePositivoInTransaction(
+                        db = db,
+                        userId = effectiveUserId,
+                        refType = LedgerRefType.DESPESA,
+                        refId = previousSettlement.expenseId,
+                        vaultId = appliedSource.vaultId,
+                        amount = appliedSource.vaultAmount,
+                        occurredAt = now,
+                        note = effectiveNote,
+                        operationId = derivedOpId(reversalOperationId, "undo-new-vault")
+                    )
+                    if (adj != null) changed = true
+                }
+                if (previousSettlement.vaultId != null && previousSettlement.vaultAmount > BigDecimal.ZERO) {
+                    val deb = ledgerRepository.registrarPagamentoInTransaction(
+                        db = db,
+                        userId = effectiveUserId,
+                        refType = LedgerRefType.DESPESA,
+                        refId = previousSettlement.expenseId,
+                        vaultId = previousSettlement.vaultId,
+                        vaultAmount = previousSettlement.vaultAmount,
+                        occurredAt = now,
+                        note = effectiveNote,
+                        operationId = derivedOpId(reversalOperationId, "restore-old-vault")
+                    )
+                    if (deb != null) changed = true
+                }
+            }
+
+            val needsSettlementRestore = existing == null ||
+                existing.operationId != previousSettlement.operationId ||
+                existing.status != previousSettlement.status ||
+                existing.amount.compareTo(previousSettlement.amount) != 0 ||
+                existing.vaultAmount.compareTo(previousSettlement.vaultAmount) != 0 ||
+                existing.accountAmount.compareTo(previousSettlement.accountAmount) != 0 ||
+                existing.vaultId != previousSettlement.vaultId ||
+                existing.accountId != previousSettlement.accountId
+            if (needsSettlementRestore) {
+                settlementRepository.saveInTransaction(
+                    db = db,
+                    userId = effectiveUserId,
+                    settlement = previousSettlement,
+                    now = now
+                )
+                changed = true
+            }
+        }
+        if (changed) {
+            notifyAfterMutation(syncScheduler)
+        }
+    }
+
     suspend fun abortAndRevert(
         expenseId: String,
         reversalOperationId: String,

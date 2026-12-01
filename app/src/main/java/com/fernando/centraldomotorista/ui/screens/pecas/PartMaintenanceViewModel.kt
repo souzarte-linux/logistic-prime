@@ -986,10 +986,19 @@ class PartMaintenanceViewModel(
                             return@launch
                         } else {
                             Log.w("PartMaintViewModel", "Erro definitivo ao salvar despesa PIX: ${e::class.simpleName}")
-                            saga.abortAndRevert(
-                                expenseId = expId,
-                                reversalOperationId = MaintenancePaymentSaga.derivedOpId("abort", opId)
-                            )
+                            val previousSettlement = state.originalSettlement
+                            if (!isNewExpense && previousSettlement != null && previousSettlement.status != SettlementStatus.ABORTADA) {
+                                saga.revertPixEdit(
+                                    previousSettlement = previousSettlement,
+                                    appliedSource = source,
+                                    reversalOperationId = MaintenancePaymentSaga.derivedOpId("revert-edit", opId)
+                                )
+                            } else {
+                                saga.abortAndRevert(
+                                    expenseId = expId,
+                                    reversalOperationId = MaintenancePaymentSaga.derivedOpId("abort", opId)
+                                )
+                            }
                             _uiState.update {
                                 it.copy(
                                     isSaving = false,
@@ -1107,13 +1116,24 @@ class PartMaintenanceViewModel(
                         }
                     }
                     try {
-                        saga.abortAndRevert(
-                            expenseId = activeExpenseIdForSaga,
-                            reversalOperationId = MaintenancePaymentSaga.derivedOpId("abort-part", activeOpIdForSaga)
-                        )
+                        val isEditingExistingExpense = !state.editingExpenseId.isNullOrBlank()
+                        val previousSettlement = state.originalSettlement
+                        if (isEditingExistingExpense && previousSettlement != null && previousSettlement.status != SettlementStatus.ABORTADA && source != null) {
+                            saga.revertPixEdit(
+                                previousSettlement = previousSettlement,
+                                appliedSource = source,
+                                reversalOperationId = MaintenancePaymentSaga.derivedOpId("revert-edit-part", activeOpIdForSaga)
+                            )
+                        } else {
+                            saga.abortAndRevert(
+                                expenseId = activeExpenseIdForSaga,
+                                reversalOperationId = MaintenancePaymentSaga.derivedOpId("abort-part", activeOpIdForSaga)
+                            )
+                        }
                     } catch (ac: CancellationException) {
                         throw ac
-                    } catch (_: Exception) {
+                    } catch (ae: Exception) {
+                        Log.w("PartMaintViewModel", "Erro ao compensar pagamento PIX: ${ae::class.simpleName}")
                     }
                 }
                 _uiState.update {
