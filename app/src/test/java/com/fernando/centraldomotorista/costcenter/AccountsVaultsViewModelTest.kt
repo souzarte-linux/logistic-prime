@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import app.cash.turbine.test
 import com.fernando.centraldomotorista.R
@@ -27,6 +28,7 @@ import com.fernando.centraldomotorista.ui.screens.relatorios.formatCurrency
 import com.fernando.centraldomotorista.ui.utils.parseCurrency
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -35,6 +37,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -70,9 +73,11 @@ class AccountsVaultsViewModelTest {
 
     private val userId = "usr-vm-test-1"
     private var vmSequence = 0
+    private val createdViewModels = mutableListOf<AccountsVaultsViewModel>()
 
     @Before
     fun setup() {
+        createdViewModels.clear()
         context = ApplicationProvider.getApplicationContext()
         dbExecutor = Executors.newSingleThreadExecutor()
         db = createInMemoryCostCenterDb(
@@ -115,6 +120,31 @@ class AccountsVaultsViewModelTest {
         if (::db.isInitialized) {
             runCatching { db.close() }
         }
+
+        val viewModelsToVerify = createdViewModels.toList()
+        createdViewModels.clear()
+        viewModelsToVerify.forEach { vm ->
+            val job = vm.viewModelScope.coroutineContext[Job]
+            assertNotNull("viewModelScope deve possuir Job associado", job)
+            assertFalse(
+                "viewModelScope ainda está ativo após tearDown (viewModelStore.clear() faltando?)",
+                job!!.isActive
+            )
+            assertTrue(
+                "viewModelScope deve estar cancelado após tearDown",
+                job.isCancelled
+            )
+        }
+        if (::dbExecutor.isInitialized) {
+            assertTrue(
+                "dbExecutor deve estar encerrado (isShutdown) após tearDown",
+                dbExecutor.isShutdown
+            )
+            assertTrue(
+                "dbExecutor deve estar terminado (isTerminated) após tearDown",
+                dbExecutor.isTerminated
+            )
+        }
     }
 
     private fun createViewModel(
@@ -137,7 +167,9 @@ class AccountsVaultsViewModelTest {
             }
         }
         vmSequence += 1
-        return ViewModelProvider(viewModelStore, factory)["vm-$vmSequence", AccountsVaultsViewModel::class.java]
+        val vm = ViewModelProvider(viewModelStore, factory)["vm-$vmSequence", AccountsVaultsViewModel::class.java]
+        createdViewModels.add(vm)
+        return vm
     }
 
     @Test
@@ -541,7 +573,10 @@ class AccountsVaultsViewModelTest {
         }
         val vm = createViewModel(session = throwingSession)
 
-        assertEquals(SyncChipStatus.Unknown, vm.uiState.value.syncStatus)
+        // Risco latente mitigado: leitura de .value apos createViewModel (que dispara viewModelScope.launch)
+        // substituida por first { } sem enfraquecer a assercao.
+        val state = vm.uiState.first { it.syncStatus == SyncChipStatus.Unknown }
+        assertEquals(SyncChipStatus.Unknown, state.syncStatus)
     }
 
     @Test
