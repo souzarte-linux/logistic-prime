@@ -95,4 +95,43 @@ class PaymentSplitCalculatorTest {
         assertEquals(bd("100.00"), split.vaultAmount)
         assertEquals(bd("0.00"), split.accountAmount)
     }
+
+    @Test
+    fun recalculateOnAmountChangeValorMenorReduzPrimeiroAConta() {
+        // 100 (60 caixinha + 40 conta) -> 80 => 60 caixinha + 20 conta
+        val result = PaymentSplitCalculator.recalculateOnAmountChange(
+            originalVaultAmount = bd("60.00"),
+            originalAccountAmount = bd("40.00"),
+            newTotal = bd("80.00"),
+            currentVaultBalance = bd("0.00")
+        )
+        assertEquals(bd("60.00"), result.vaultAmount)
+        assertEquals(bd("20.00"), result.accountAmount)
+    }
+
+    @Test
+    fun recalculateOnAmountChangeValorMenorQueExcedeContaZeraContaEReduzCaixinha() {
+        // 100 (60 caixinha + 40 conta) -> 50 => 50 caixinha + 0 conta
+        val result = PaymentSplitCalculator.recalculateOnAmountChange(
+            originalVaultAmount = bd("60.00"),
+            originalAccountAmount = bd("40.00"),
+            newTotal = bd("50.00"),
+            currentVaultBalance = bd("0.00")
+        )
+        assertEquals(bd("50.00"), result.vaultAmount)
+        assertEquals(bd("0.00"), result.accountAmount)
+    }
+
+    @Test
+    fun recalculateOnAmountChangeValorMaiorUsaR13NoAcrescimo() {
+        // 100 (60 caixinha + 40 conta) -> 130 com saldo atual 20 => +20 caixinha + +10 conta => 80 + 50
+        val result = PaymentSplitCalculator.recalculateOnAmountChange(
+            originalVaultAmount = bd("60.00"),
+            originalAccountAmount = bd("40.00"),
+            newTotal = bd("130.00"),
+            currentVaultBalance = bd("20.00")
+        )
+        assertEquals(bd("80.00"), result.vaultAmount)
+        assertEquals(bd("50.00"), result.accountAmount)
+    }
 }

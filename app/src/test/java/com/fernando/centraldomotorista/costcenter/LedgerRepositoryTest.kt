@@ -281,4 +281,62 @@ class LedgerRepositoryTest {
         assertNotNull(estorno)
         assertEquals(BigDecimal("-60.00"), ledgerRepository.getVaultBalance("vault-b"))
     }
+
+    @Test
+    fun estornarPorReferenciaAgrupaPorCaixinhaENaoEstornaCaixinhaJaZerada() = runTest {
+        // vault-a começa com 100.00, vault-b começa com 20.00
+        // Aporte extra em vault-b para cobrir pagamento de 40.00
+        ledgerRepository.aportar("vault-b", BigDecimal("40.00"), occurredAt = now, operationId = "op-prep-b")
+        // Saldo inicial do cenário: A = 100.00, B = 60.00
+
+        val expId = "exp-multi-vault"
+        val pagA = ledgerRepository.registrarPagamento(
+            refType = LedgerRefType.DESPESA,
+            refId = expId,
+            vaultId = "vault-a",
+            vaultAmount = BigDecimal("60.00"),
+            occurredAt = now.plusSeconds(10),
+            operationId = "op-pag-a"
+        )!!
+        // Em seguida paga -40,00 em B e estorna +60,00 em A (ex.: troca de caixinha na edição)
+        ledgerRepository.registrarPagamento(
+            refType = LedgerRefType.DESPESA,
+            refId = expId,
+            vaultId = "vault-b",
+            vaultAmount = BigDecimal("40.00"),
+            occurredAt = now.plusSeconds(20),
+            operationId = "op-pag-b"
+        )
+        ledgerRepository.estornar(
+            entryId = pagA.id,
+            occurredAt = now.plusSeconds(30),
+            operationId = "op-est-a"
+        )
+
+        // Antes do estorno por referência: A = 100.00 (zerou na despesa), B = 20.00 (-40.00 na despesa)
+        assertEquals(BigDecimal("100.00"), ledgerRepository.getVaultBalance("vault-a"))
+        assertEquals(BigDecimal("20.00"), ledgerRepository.getVaultBalance("vault-b"))
+
+        // Estorno por referência deve gerar +40,00 só em B e nada em A
+        ledgerRepository.estornarPorReferencia(
+            refType = LedgerRefType.DESPESA,
+            refId = expId,
+            occurredAt = now.plusSeconds(40),
+            operationId = "op-rev-ref-1"
+        )
+
+        assertEquals(BigDecimal("100.00"), ledgerRepository.getVaultBalance("vault-a"))
+        assertEquals(BigDecimal("60.00"), ledgerRepository.getVaultBalance("vault-b"))
+
+        // Reenvio com o mesmo operationId não duplica
+        ledgerRepository.estornarPorReferencia(
+            refType = LedgerRefType.DESPESA,
+            refId = expId,
+            occurredAt = now.plusSeconds(40),
+            operationId = "op-rev-ref-1"
+        )
+        assertEquals(BigDecimal("60.00"), ledgerRepository.getVaultBalance("vault-b"))
+        val refEntries = db.vaultLedgerDao().getEntriesByReference(LedgerRefType.DESPESA.key, expId)
+        assertEquals(4, refEntries.size) // pagA, pagB, estornoA, estornoB
+    }
 }

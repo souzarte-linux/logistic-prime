@@ -14,6 +14,13 @@ enum class TransactionSourceType {
     DAILY_TOTAL
 }
 
+data class TransactionPaymentSummary(
+    val vaultAmount: BigDecimal = BigDecimal.ZERO,
+    val accountAmount: BigDecimal = BigDecimal.ZERO,
+    val vaultName: String? = null,
+    val accountName: String? = null
+)
+
 data class TransactionItem(
     val id: String,
     val type: TransactionType,
@@ -33,5 +40,6 @@ data class TransactionItem(
     val rawRoute: Route? = null,
     val rawDailyTotal: DailyTotal? = null,
     val rawPartnerSession: DeliveryPartnerSession? = null,
-    val rawPartner: DeliveryPartner? = null
+    val rawPartner: DeliveryPartner? = null,
+    val paymentSummary: TransactionPaymentSummary? = null
 )

@@ -2,6 +2,7 @@ package com.fernando.centraldomotorista.data.repository.costcenter
 
 import androidx.room.withTransaction
 import com.fernando.centraldomotorista.auth.UserSession
+import com.fernando.centraldomotorista.data.local.CostCenterDatabase
 import com.fernando.centraldomotorista.data.local.LocalDatabaseProvider
 import com.fernando.centraldomotorista.data.local.costcenter.toEntity
 import com.fernando.centraldomotorista.data.model.ExpenseSettlement
@@ -43,7 +44,20 @@ class SettlementRepository @Inject constructor(
 
     suspend fun save(settlement: ExpenseSettlement): ExpenseSettlement {
         val userId = requireUserId()
-        val now = Instant.now()
+        val db = localDatabaseProvider.current()
+        val toSave = db.withTransaction {
+            saveInTransaction(db = db, userId = userId, settlement = settlement)
+        }
+        notifyAfterMutation(syncScheduler)
+        return toSave
+    }
+
+    internal suspend fun saveInTransaction(
+        db: CostCenterDatabase,
+        userId: String,
+        settlement: ExpenseSettlement,
+        now: Instant = Instant.now()
+    ): ExpenseSettlement {
         val toSave = settlement.copy(
             userId = userId,
             amount = settlement.amount.setScale(2, RoundingMode.HALF_UP),
@@ -52,19 +66,15 @@ class SettlementRepository @Inject constructor(
             updatedAt = now,
             syncState = SyncState.PENDENTE
         )
-        val db = localDatabaseProvider.current()
-        db.withTransaction {
-            db.expenseSettlementDao().upsert(toSave.toEntity(SyncState.PENDENTE))
-            db.outboxDao().insert(
-                buildOutboxEntity(
-                    tableName = "expense_settlements",
-                    rowId = toSave.id,
-                    operation = "UPSERT",
-                    dto = toSave.toDto()
-                )
+        db.expenseSettlementDao().upsert(toSave.toEntity(SyncState.PENDENTE))
+        db.outboxDao().insert(
+            buildOutboxEntity(
+                tableName = "expense_settlements",
+                rowId = toSave.id,
+                operation = "UPSERT",
+                dto = toSave.toDto()
             )
-        }
-        notifyAfterMutation(syncScheduler)
+        )
         return toSave
     }
 }

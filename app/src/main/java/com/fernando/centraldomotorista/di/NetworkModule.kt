@@ -5,6 +5,7 @@ import com.fernando.centraldomotorista.data.remote.api.BankAccountApi
 import com.fernando.centraldomotorista.data.remote.api.CardAccountLinkApi
 import com.fernando.centraldomotorista.data.remote.api.CardInvoicePaymentApi
 import com.fernando.centraldomotorista.data.remote.api.CostCenterSettingsApi
+import com.fernando.centraldomotorista.data.remote.api.ExpenseApi
 import com.fernando.centraldomotorista.data.remote.api.ExpenseSettlementApi
 import com.fernando.centraldomotorista.data.remote.api.FixedCostApi
 import com.fernando.centraldomotorista.data.remote.api.FixedCostPaymentApi
@@ -44,6 +45,10 @@ object NetworkModule {
     @Provides
     @Singleton
     fun provideVaultLedgerApi(): VaultLedgerApi = RetrofitClient.vaultLedgerApi
+
+    @Provides
+    @Singleton
+    fun provideExpenseApi(): ExpenseApi = RetrofitClient.expenseApi
 
     @Provides
     @Singleton

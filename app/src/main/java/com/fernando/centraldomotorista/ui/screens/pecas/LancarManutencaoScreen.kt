@@ -33,9 +33,12 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fernando.centraldomotorista.data.model.PartProduct
+import com.fernando.centraldomotorista.data.model.SettlementStatus
+import com.fernando.centraldomotorista.ui.screens.costcenter.asString
 import com.fernando.centraldomotorista.ui.screens.expenses.CardPaymentModal
 import com.fernando.centraldomotorista.ui.theme.*
 import com.fernando.centraldomotorista.ui.utils.CurrencyVisualTransformation
+import java.math.BigDecimal
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
@@ -47,6 +50,7 @@ fun LancarManutencaoScreen(
     itemId: String? = null,
     viewModel: PartMaintenanceViewModel = viewModel(),
     onNavigateToManageCards: () -> Unit = {},
+    onNavigateToManageAccounts: () -> Unit = {},
     onNavigateBack: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -65,6 +69,13 @@ fun LancarManutencaoScreen(
     var companyDropdownExpanded by remember { mutableStateOf(false) }
     var productSearchQuery by remember { mutableStateOf("") }
     var showCardModal by remember { mutableStateOf(false) }
+    var showPixSheet by remember { mutableStateOf(false) }
+
+    LaunchedEffect(uiState.reopenPixSheetTrigger) {
+        if (uiState.reopenPixSheetTrigger > 0) {
+            showPixSheet = true
+        }
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
@@ -85,8 +96,9 @@ fun LancarManutencaoScreen(
         }
     }
 
-    LaunchedEffect(uiState.error) {
-        uiState.error?.let {
+    val resolvedError = uiState.errorUiText?.asString() ?: uiState.error
+    LaunchedEffect(resolvedError) {
+        resolvedError?.let {
             Toast.makeText(context, it, Toast.LENGTH_LONG).show()
             viewModel.clearMessages()
         }
@@ -668,7 +680,11 @@ fun LancarManutencaoScreen(
                     icon = Icons.Default.QrCode,
                     isSelected = uiState.paymentMethod == "pix",
                     modifier = Modifier.weight(1f),
-                    onClick = { viewModel.onPaymentMethodSelected("pix") }
+                    onClick = {
+                        viewModel.onPaymentMethodSelected("pix")
+                        viewModel.refreshCostCenterSources()
+                        showPixSheet = true
+                    }
                 )
                 PaymentOptionButton(
                     title = "Cartão",
@@ -688,6 +704,18 @@ fun LancarManutencaoScreen(
                     onClick = { viewModel.onPaymentMethodSelected("dinheiro") }
                 )
             }
+
+            // Resumo da Origem do PIX (F4)
+            MaintenancePixSummaryCard(
+                paymentMethod = uiState.paymentMethod,
+                paymentSource = uiState.paymentSource,
+                accounts = uiState.availableAccounts,
+                vaults = uiState.availableVaults,
+                onClick = {
+                    viewModel.refreshCostCenterSources()
+                    showPixSheet = true
+                }
+            )
 
             // Resumo do Cartão Selecionado se a forma de pagamento for "cartao"
             if (uiState.paymentMethod == "cartao" && uiState.cardPaymentData != null) {
@@ -794,6 +822,21 @@ fun LancarManutencaoScreen(
             onDismiss = { showCardModal = false }
         )
     }
+
+    val activeOriginalSettlement = uiState.originalSettlement?.takeIf { it.status != SettlementStatus.ABORTADA }
+    MaintenancePixPaymentFlowHost(
+        showPixSheet = showPixSheet,
+        paymentAmount = uiState.totalAmountText.toBigDecimalOrNull() ?: BigDecimal.ZERO,
+        accounts = uiState.availableAccounts,
+        vaultOptions = uiState.availableVaults,
+        initialSource = uiState.paymentSource,
+        creditBackVaultId = activeOriginalSettlement?.vaultId,
+        creditBackAmount = activeOriginalSettlement?.vaultAmount ?: BigDecimal.ZERO,
+        onDismissPixSheet = { showPixSheet = false },
+        onNavigateToManageAccounts = onNavigateToManageAccounts,
+        onPixSourceConfirmed = { source -> viewModel.onPixSourceConfirmed(source) },
+        onPixSourceCancelledByUser = { viewModel.onPixSourceCancelledByUser() }
+    )
 
     // Confirmação de exclusão
     if (showDeleteConfirmDialog && isEditing) {

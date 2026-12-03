@@ -22,6 +22,9 @@ class SyncScheduler @Inject constructor(
         const val ONE_TIME_SYNC_WORK_NAME = "one_time_sync_work"
         const val PERIODIC_SYNC_WORK_NAME = "periodic_sync_work"
         const val PERIODIC_INTERVAL_HOURS = 6L
+        const val ONE_TIME_RECONCILER_WORK_NAME = "one_time_settlement_reconciler_work"
+        const val PERIODIC_RECONCILER_WORK_NAME = "periodic_settlement_reconciler_work"
+        const val PERIODIC_RECONCILER_INTERVAL_HOURS = 1L
     }
 
     fun scheduleOneTimeSync() {
@@ -55,6 +58,34 @@ class SyncScheduler @Inject constructor(
             PERIODIC_SYNC_WORK_NAME,
             ExistingPeriodicWorkPolicy.UPDATE,
             request
+        )
+    }
+
+    fun scheduleSettlementReconciler() {
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
+
+        val oneTime = OneTimeWorkRequestBuilder<SettlementReconcilerWorker>()
+            .setConstraints(constraints)
+            .build()
+
+        workManager.enqueueUniqueWork(
+            ONE_TIME_RECONCILER_WORK_NAME,
+            ExistingWorkPolicy.KEEP,
+            oneTime
+        )
+
+        val periodic = PeriodicWorkRequestBuilder<SettlementReconcilerWorker>(
+            PERIODIC_RECONCILER_INTERVAL_HOURS, TimeUnit.HOURS
+        )
+            .setConstraints(constraints)
+            .build()
+
+        workManager.enqueueUniquePeriodicWork(
+            PERIODIC_RECONCILER_WORK_NAME,
+            ExistingPeriodicWorkPolicy.UPDATE,
+            periodic
         )
     }
 }

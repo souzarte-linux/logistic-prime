@@ -1,6 +1,7 @@
 package com.fernando.centraldomotorista
 
 import android.app.Application
+import android.content.Context
 import android.util.Log
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
@@ -43,6 +44,7 @@ class LogisticPrimeApplication : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
+        appContext = applicationContext
 
         try {
             if (::settlementReverter.isInitialized) {
@@ -55,6 +57,7 @@ class LogisticPrimeApplication : Application(), Configuration.Provider {
         try {
             if (::syncScheduler.isInitialized) {
                 syncScheduler.schedulePeriodicSync()
+                syncScheduler.scheduleSettlementReconciler()
             }
         } catch (e: Exception) {
             Log.w("LogisticPrimeApp", "Falha ao agendar periodic sync: ${e.message}")
@@ -77,5 +80,10 @@ class LogisticPrimeApplication : Application(), Configuration.Provider {
                 Log.w("LogisticPrimeApp", "Erro ao observar userIdFlow: ${e.message}")
             }
         }
+    }
+
+    companion object {
+        @Volatile
+        internal var appContext: Context? = null
     }
 }

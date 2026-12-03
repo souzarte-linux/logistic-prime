@@ -176,4 +176,58 @@
     <string name="ledger_entry_pagamento_custo_fixo">Pagamento de custo fixo</string>
     <string name="ledger_entry_pagamento_fatura">Pagamento de fatura</string>
     <string name="ledger_entry_estorno">Estorno</string>
+
+    <!-- Origem do Pagamento (F4) -->
+    <string name="payment_source_title">ORIGEM DO PAGAMENTO</string>
+    <string name="payment_source_close_cd">Fechar seleção de origem</string>
+    <string name="payment_source_account_label">Conta bancária</string>
+    <string name="payment_source_vault_label">Caixinha</string>
+    <string name="payment_source_no_vault_option">Nenhuma caixinha — pagar só com a conta</string>
+    <string name="payment_source_vault_option_format">%1$s (%2$s)</string>
+    <string name="payment_source_vault_amount_label">Valor da caixinha (R$)</string>
+    <string name="payment_source_vault_amount_max_hint">Máximo disponível: %1$s</string>
+    <string name="payment_source_vault_amount_exceeded">O valor da caixinha não pode ultrapassar %1$s</string>
+    <string name="payment_source_vault_amount_invalid">Informe um valor válido</string>
+    <string name="payment_source_remaining_in_account">Restante na conta: %1$s</string>
+    <string name="payment_source_confirm">Confirmar</string>
+    <string name="payment_source_empty_accounts_title">Nenhuma conta bancária cadastrada</string>
+    <string name="payment_source_empty_accounts_subtitle">Cadastre uma conta no Centro de Custos para vincular seus pagamentos ou continue sem vincular.</string>
+    <string name="payment_source_open_cost_center">Abrir Centro de Custos</string>
+    <string name="payment_source_continue_unlinked">Continuar sem vincular</string>
+    <string name="payment_source_manage_accounts_cd">Gerenciar contas no Centro de Custos</string>
+
+    <!-- Diálogo de Saldo Insuficiente (F4) -->
+    <string name="insufficient_balance_title">Saldo insuficiente</string>
+    <string name="insufficient_balance_message">A caixinha \'%1$s\' tem %2$s e o pagamento é de %3$s. Faltam %4$s. Deseja continuar? O restante será pago com uma conta bancária.</string>
+    <string name="insufficient_balance_continue">Sim, continuar</string>
+    <string name="insufficient_balance_back">Não, voltar</string>
+
+    <!-- Conta do Restante (F4) -->
+    <string name="remainder_account_title">DE QUAL CONTA SAIU O RESTANTE?</string>
+    <string name="remainder_account_label">Conta bancária do restante</string>
+    <string name="remainder_account_info">%1$s sairão da conta %2$s (o app não controla o saldo da conta)</string>
+    <string name="remainder_account_confirm">Confirmar</string>
+
+    <!-- Resumo e Erros de PIX na Manutenção (F4) -->
+    <string name="maintenance_pix_pending">Origem do PIX pendente — toque para escolher</string>
+    <string name="maintenance_pix_summary_vault_and_account">🏦 %1$s • Caixinha %2$s %3$s + conta %4$s — Alterar</string>
+    <string name="maintenance_pix_summary_account_only">🏦 %1$s • %2$s — Alterar</string>
+    <string name="maintenance_pix_summary_unlinked">PIX sem conta vinculada — Alterar</string>
+    <string name="maintenance_pix_error_source_required">Confirme a conta de origem do PIX.</string>
+    <string name="maintenance_pix_error_network_retry">Não foi possível salvar. Tente novamente.</string>
+    <string name="maintenance_pix_error_save_failed">Não foi possível concluir o pagamento. Tente novamente.</string>
+    <string name="maintenance_pix_error_insufficient_balance">O saldo da caixinha mudou. Escolha novamente a origem do pagamento.</string>
+    <string name="maintenance_error_save_part">Erro ao salvar manutenção. Tente novamente.</string>
+    <string name="maintenance_error_delete_expense">Erro ao excluir despesa. Tente novamente.</string>
+    <string name="maintenance_error_create_type">Não foi possível criar o tipo de peça.</string>
+    <string name="maintenance_error_create_product">Não foi possível cadastrar o produto.</string>
+    <string name="maintenance_error_create_company">Não foi possível cadastrar a empresa.</string>
+
+    <!-- Detalhes da Transação - Pagamento PIX / Conta -->
+    <string name="payment_method_pix_plus_bank_account">PIX + Conta Banco</string>
+    <string name="payment_method_pix_vault_only">PIX (Caixinha)</string>
+    <string name="payment_method_pix_bank_account_only">PIX (Conta Banco)</string>
+    <string name="payment_detail_vault_label">Caixinha</string>
+    <string name="payment_detail_account_label">Conta Bancária</string>
+    <string name="payment_detail_name_and_amount">%1$s (%2$s)</string>
 </resources>

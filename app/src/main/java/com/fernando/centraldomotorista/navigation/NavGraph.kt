@@ -814,6 +814,7 @@ fun CentralDoMotoristaApp(
                     itemId = itemId,
                     viewModel = partMaintenanceViewModel,
                     onNavigateToManageCards = { navController.navigate(Screen.CreditCards.route) },
+                    onNavigateToManageAccounts = { navController.navigate(Screen.CentroCustos.route) },
                     onNavigateBack = {
                         homeViewModel.refresh()
                         navController.popBackStack()
