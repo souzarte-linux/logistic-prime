@@ -7,6 +7,7 @@ import androidx.room.Query
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 import java.time.Instant
+import java.time.LocalDate
 
 @Dao
 interface BankAccountDao {
@@ -169,6 +170,9 @@ interface FixedCostVersionDao {
     @Query("SELECT * FROM fixed_cost_versions WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): FixedCostVersionEntity?
 
+    @Query("SELECT * FROM fixed_cost_versions WHERE fixed_cost_id = :fixedCostId AND effective_from = :effectiveFrom LIMIT 1")
+    suspend fun getByFixedCostAndEffectiveFrom(fixedCostId: String, effectiveFrom: LocalDate): FixedCostVersionEntity?
+
     @Query("SELECT EXISTS(SELECT 1 FROM fixed_cost_versions WHERE fixed_cost_id = :fixedCostId)")
     suspend fun existsByFixedCostId(fixedCostId: String): Boolean
 
@@ -192,6 +196,9 @@ interface FixedCostPaymentDao {
 
     @Query("SELECT * FROM fixed_cost_payments WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): FixedCostPaymentEntity?
+
+    @Query("SELECT EXISTS(SELECT 1 FROM fixed_cost_payments WHERE fixed_cost_id = :fixedCostId AND competence_date = :competenceDate AND deleted_at IS NULL)")
+    suspend fun existsByCompetence(fixedCostId: String, competenceDate: LocalDate): Boolean
 
     @Query("SELECT EXISTS(SELECT 1 FROM fixed_cost_payments WHERE fixed_cost_id = :fixedCostId AND deleted_at IS NULL)")
     suspend fun existsByFixedCostId(fixedCostId: String): Boolean
