@@ -4,6 +4,7 @@ import com.fernando.centraldomotorista.data.repository.costcenter.BankAccountRep
 import com.fernando.centraldomotorista.data.repository.costcenter.CostCenterSnapshotProvider
 import com.fernando.centraldomotorista.data.repository.costcenter.LedgerRepository
 import com.fernando.centraldomotorista.data.repository.costcenter.MaintenancePaymentSaga
+import com.fernando.centraldomotorista.data.repository.costcenter.ReserveAllocationService
 import com.fernando.centraldomotorista.data.repository.costcenter.SettlementRepository
 import com.fernando.centraldomotorista.data.repository.costcenter.VaultRepository
 import dagger.hilt.EntryPoint
@@ -19,4 +20,5 @@ interface CostCenterEntryPoint {
     fun settlementRepository(): SettlementRepository
     fun maintenancePaymentSaga(): MaintenancePaymentSaga
     fun costCenterSnapshotProvider(): CostCenterSnapshotProvider
+    fun reserveAllocationService(): ReserveAllocationService
 }

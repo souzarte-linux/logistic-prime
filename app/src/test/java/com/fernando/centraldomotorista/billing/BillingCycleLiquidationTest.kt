@@ -80,6 +80,11 @@ class BillingCycleLiquidationTest {
             return listOf(updated)
         }
 
+        override suspend fun updateBillingCycleRaw(
+            idFilter: String,
+            body: okhttp3.RequestBody
+        ): List<BillingCycleDto> = emptyList()
+
         override suspend fun deleteBillingCycle(idFilter: String) {
             val id = idFilter.removePrefix("eq.")
             persistedCycles.remove(id)
