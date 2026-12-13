@@ -40,8 +40,13 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fernando.centraldomotorista.R
 import com.fernando.centraldomotorista.data.model.BankAccount
+import com.fernando.centraldomotorista.data.model.FixedCost
 import com.fernando.centraldomotorista.data.model.Vault
 import com.fernando.centraldomotorista.ui.screens.costcenter.components.AccountFormSheet
+import com.fernando.centraldomotorista.ui.screens.costcenter.components.FixedCostCatalogSheet
+import com.fernando.centraldomotorista.ui.screens.costcenter.components.FixedCostFormSheet
+import com.fernando.centraldomotorista.ui.screens.costcenter.components.FixedCostPaymentSheet
+import com.fernando.centraldomotorista.ui.screens.costcenter.components.FixedCostValueSheet
 import com.fernando.centraldomotorista.ui.screens.costcenter.components.VaultFormSheet
 import com.fernando.centraldomotorista.ui.screens.costcenter.components.VaultMovementMode
 import com.fernando.centraldomotorista.ui.screens.costcenter.components.VaultMovementSheet
@@ -51,7 +56,8 @@ import com.fernando.centraldomotorista.ui.theme.RedAlert
 import kotlinx.coroutines.launch
 
 enum class CentroCustosTab(@StringRes val labelRes: Int) {
-    CONTAS(R.string.cost_center_tab_accounts_vaults)
+    CONTAS(R.string.cost_center_tab_accounts_vaults),
+    FIXOS(R.string.cost_center_tab_fixed_costs)
 }
 
 /**
@@ -70,9 +76,11 @@ fun CentroCustosScreen(
     aporteVaultId: String? = null,
     aporteAmount: String? = null,
     onNavigateBack: () -> Unit,
-    viewModel: AccountsVaultsViewModel = hiltViewModel()
+    viewModel: AccountsVaultsViewModel = hiltViewModel(),
+    fixedCostsViewModel: FixedCostsViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val fixedCostsState by fixedCostsViewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -97,6 +105,29 @@ fun CentroCustosScreen(
 
     var pendingArchiveAccount by remember { mutableStateOf<BankAccount?>(null) }
     var pendingArchiveVault by remember { mutableStateOf<Vault?>(null) }
+
+    var showCatalogSheet by remember { mutableStateOf(false) }
+    var showFixedCostForm by remember { mutableStateOf(false) }
+    var editingFixedCost by remember { mutableStateOf<FixedCost?>(null) }
+    var valueSheetItem by remember { mutableStateOf<FixedCostItemUi?>(null) }
+    var paymentSheetItem by remember { mutableStateOf<FixedCostItemUi?>(null) }
+    var pendingDeleteFixedCost by remember { mutableStateOf<FixedCost?>(null) }
+
+    LaunchedEffect(fixedCostsState.snackbarMessage) {
+        fixedCostsState.snackbarMessage?.let { msg ->
+            snackbarHostState.showSnackbar(msg.resolve(context))
+            fixedCostsViewModel.clearSnackbarMessage()
+        }
+    }
+
+    LaunchedEffect(fixedCostsState.pendingValuePromptCost, fixedCostsState.items) {
+        val pendingCost = fixedCostsState.pendingValuePromptCost ?: return@LaunchedEffect
+        val itemUi = fixedCostsState.items.find { it.cost.id == pendingCost.id }
+        if (itemUi != null) {
+            valueSheetItem = itemUi
+            fixedCostsViewModel.consumePendingValuePrompt()
+        }
+    }
 
     LaunchedEffect(uiState.snackbarMessage) {
         uiState.snackbarMessage?.let { msg ->
@@ -215,6 +246,32 @@ fun CentroCustosScreen(
                         },
                         onOpenStatement = { vault ->
                             viewModel.openStatement(vault)
+                        }
+                    )
+                }
+                CentroCustosTab.FIXOS -> {
+                    FixedCostsTab(
+                        uiState = fixedCostsState,
+                        onRetryLoad = { fixedCostsViewModel.retryLoad() },
+                        onAddClick = { showCatalogSheet = true },
+                        onInformValue = { item ->
+                            fixedCostsViewModel.clearActionError()
+                            valueSheetItem = item
+                        },
+                        onRegisterPayment = { item ->
+                            fixedCostsViewModel.clearActionError()
+                            paymentSheetItem = item
+                        },
+                        onEditCost = { item ->
+                            fixedCostsViewModel.clearActionError()
+                            editingFixedCost = item.cost
+                            showFixedCostForm = true
+                        },
+                        onToggleActive = { cost ->
+                            fixedCostsViewModel.toggleActive(cost)
+                        },
+                        onDeleteCost = { cost ->
+                            pendingDeleteFixedCost = cost
                         }
                     )
                 }
@@ -367,6 +424,147 @@ fun CentroCustosScreen(
             },
             dismissButton = {
                 TextButton(onClick = { pendingArchiveVault = null }) {
+                    Text(stringResource(R.string.cost_center_action_cancel))
+                }
+            }
+        )
+    }
+
+    if (showCatalogSheet) {
+        FixedCostCatalogSheet(
+            templates = fixedCostsState.availableTemplates,
+            onSelectTemplate = { tpl ->
+                showCatalogSheet = false
+                fixedCostsViewModel.addFromCatalog(tpl)
+            },
+            onCustomCost = {
+                showCatalogSheet = false
+                editingFixedCost = null
+                showFixedCostForm = true
+            },
+            onDismiss = { showCatalogSheet = false }
+        )
+    }
+
+    if (showFixedCostForm) {
+        FixedCostFormSheet(
+            existingCost = editingFixedCost,
+            vaultOptions = fixedCostsState.vaultOptions,
+            isSaving = fixedCostsState.isSaving,
+            errorText = fixedCostsState.actionError,
+            onSave = { name, category, periodicity, dueDay, dueMonth, vaultId, isVehicleRelated, notes, endDate ->
+                val wasNew = editingFixedCost == null
+                fixedCostsViewModel.saveFixedCostForm(
+                    existingCost = editingFixedCost,
+                    name = name,
+                    category = category,
+                    periodicity = periodicity,
+                    dueDay = dueDay,
+                    dueMonth = dueMonth,
+                    vaultId = vaultId,
+                    isVehicleRelated = isVehicleRelated,
+                    notes = notes,
+                    endDate = endDate,
+                    onSuccess = { saved ->
+                        showFixedCostForm = false
+                        editingFixedCost = null
+                        if (wasNew) {
+                            fixedCostsState.items.find { it.cost.id == saved.id }?.let {
+                                valueSheetItem = it
+                            }
+                        }
+                    }
+                )
+            },
+            onDismiss = {
+                showFixedCostForm = false
+                editingFixedCost = null
+                fixedCostsViewModel.clearActionError()
+            }
+        )
+    }
+
+    valueSheetItem?.let { item ->
+        FixedCostValueSheet(
+            cost = item.cost,
+            versions = item.versions,
+            currentVersion = item.currentVersion,
+            vaultOptions = fixedCostsState.vaultOptions,
+            isSaving = fixedCostsState.isSaving,
+            errorText = fixedCostsState.actionError,
+            onSave = { amount, periodicity, dueDay, dueMonth, effectiveFrom, vaultId, isCorrection, versionId ->
+                fixedCostsViewModel.saveValue(
+                    cost = item.cost,
+                    versions = item.versions,
+                    amount = amount,
+                    periodicity = periodicity,
+                    dueDay = dueDay,
+                    dueMonth = dueMonth,
+                    effectiveFrom = effectiveFrom,
+                    vaultId = vaultId,
+                    isCorrection = isCorrection,
+                    versionIdToCorrect = versionId,
+                    onSuccess = { valueSheetItem = null }
+                )
+            },
+            onDismiss = {
+                valueSheetItem = null
+                fixedCostsViewModel.clearActionError()
+            }
+        )
+    }
+
+    paymentSheetItem?.let { item ->
+        FixedCostPaymentSheet(
+            item = item,
+            accounts = fixedCostsState.accounts,
+            vaultOptions = fixedCostsState.vaultOptions,
+            isSaving = fixedCostsState.isSaving,
+            errorText = fixedCostsState.actionError,
+            onNavigateToManageAccounts = {
+                paymentSheetItem = null
+                selectedTab = CentroCustosTab.CONTAS
+            },
+            onConfirmPayment = { competenceDate, amount, paidAt, paymentSource, operationId, notes ->
+                fixedCostsViewModel.payFixedCost(
+                    item = item,
+                    competenceDate = competenceDate,
+                    amount = amount,
+                    paidAt = paidAt,
+                    paymentSource = paymentSource,
+                    operationId = operationId,
+                    notes = notes,
+                    onSuccess = { paymentSheetItem = null }
+                )
+            },
+            onDismiss = {
+                paymentSheetItem = null
+                fixedCostsViewModel.clearActionError()
+            }
+        )
+    }
+
+    pendingDeleteFixedCost?.let { cost ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteFixedCost = null },
+            title = { Text(stringResource(R.string.fixed_cost_delete_title)) },
+            text = { Text(stringResource(R.string.fixed_cost_delete_message, cost.name)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDeleteFixedCost = null
+                        fixedCostsViewModel.deleteFixedCost(cost)
+                    }
+                ) {
+                    Text(
+                        text = stringResource(R.string.fixed_cost_delete),
+                        color = RedAlert,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteFixedCost = null }) {
                     Text(stringResource(R.string.cost_center_action_cancel))
                 }
             }

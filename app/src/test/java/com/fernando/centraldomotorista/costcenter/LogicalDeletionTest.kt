@@ -58,8 +58,8 @@ class LogicalDeletionTest {
         val dbProvider = FakeLocalDatabaseProvider(db)
         bankAccountRepository = BankAccountRepository(dbProvider, userSession, syncScheduler)
         vaultRepository = VaultRepository(dbProvider, userSession, syncScheduler)
-        fixedCostRepository = FixedCostRepository(dbProvider, userSession, syncScheduler)
         ledgerRepository = LedgerRepository(dbProvider, userSession, syncScheduler)
+        fixedCostRepository = FixedCostRepository(dbProvider, userSession, ledgerRepository, syncScheduler)
     }
 
     @After
