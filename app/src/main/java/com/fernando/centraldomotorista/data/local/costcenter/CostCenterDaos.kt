@@ -230,6 +230,9 @@ interface CardInvoicePaymentDao {
     @Query("SELECT * FROM card_invoice_payments WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): CardInvoicePaymentEntity?
 
+    @Query("SELECT EXISTS(SELECT 1 FROM card_invoice_payments WHERE operation_id = :operationId AND deleted_at IS NULL)")
+    suspend fun existsByOperationId(operationId: String): Boolean
+
     @Query("SELECT EXISTS(SELECT 1 FROM card_invoice_payments WHERE source_account_id = :accountId AND deleted_at IS NULL)")
     suspend fun existsByAccountId(accountId: String): Boolean
 

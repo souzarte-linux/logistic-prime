@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import java.time.Instant
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -59,6 +60,25 @@ class CardAccountLinkRepository @Inject constructor(
         }
         notifyAfterMutation(syncScheduler)
         return toSave
+    }
+
+    suspend fun link(cardId: String, accountId: String): CardAccountLink {
+        val userId = requireUserId()
+        val existing = getByCardId(cardId)
+        val now = Instant.now()
+        val link = existing?.copy(
+            accountId = accountId,
+            deletedAt = null,
+            updatedAt = now
+        ) ?: CardAccountLink(
+            id = UUID.randomUUID().toString(),
+            userId = userId,
+            cardId = cardId,
+            accountId = accountId,
+            createdAt = now,
+            updatedAt = now
+        )
+        return save(link)
     }
 
     suspend fun softDelete(id: String): CardAccountLink? {

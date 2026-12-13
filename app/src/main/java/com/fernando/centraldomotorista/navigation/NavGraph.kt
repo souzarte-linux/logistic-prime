@@ -863,7 +863,10 @@ fun CentralDoMotoristaApp(
             // Gerenciamento de Cartões (Cartões, Emissores e Bandeiras em abas)
             composable(Screen.CreditCards.route) {
                 com.fernando.centraldomotorista.ui.screens.cards.CardManagementScreen(
-                    onNavigateBack = { navController.popBackStack() }
+                    onNavigateBack = { navController.popBackStack() },
+                    onNavigateToCardDetail = { cardId ->
+                        navController.navigate("card_detail/$cardId")
+                    }
                 )
             }
 
@@ -1253,7 +1256,19 @@ fun CentralDoMotoristaApp(
                     aporteVaultId = aporteVaultId,
                     aporteAmount = aporteAmount,
                     onNavigateBack = { navController.popBackStack() },
+                    onNavigateToCardDetail = { cardId -> navController.navigate("card_detail/$cardId") },
+                    onNavigateToManageCards = { navController.navigate(Screen.CreditCards.route) },
                     viewModel = centroCustosViewModel
+                )
+            }
+
+            composable(
+                route = "card_detail/{cardId}",
+                arguments = listOf(navArgument("cardId") { type = NavType.StringType })
+            ) {
+                com.fernando.centraldomotorista.ui.screens.costcenter.cards.CardDetailScreen(
+                    onNavigateBack = { navController.popBackStack() },
+                    onNavigateToAccounts = { navController.navigate("centro_custos?tab=CONTAS") }
                 )
             }
 

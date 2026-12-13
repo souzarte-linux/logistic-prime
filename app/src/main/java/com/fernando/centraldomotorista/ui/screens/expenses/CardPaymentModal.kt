@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fernando.centraldomotorista.data.model.CreditCard
 import com.fernando.centraldomotorista.ui.theme.*
+import com.fernando.centraldomotorista.util.CardInvoiceCalculator
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.UUID
@@ -74,9 +75,7 @@ fun CardPaymentModal(
     // Cálculo automático da 1ª Parcela com base na data da compra e dia de fechamento do cartão
     val computedFirstInstallmentMonth = remember(selectedCard, purchaseDate) {
         if (selectedCard != null) {
-            val purchaseDay = purchaseDate.dayOfMonth
-            val closingDay = selectedCard.closingDay
-            val targetMonth = if (purchaseDay < closingDay) purchaseDate else purchaseDate.plusMonths(1)
+            val targetMonth = CardInvoiceCalculator.invoiceMonthFor(purchaseDate.toLocalDate(), selectedCard.closingDay)
             targetMonth.format(DateTimeFormatter.ofPattern("MM/yyyy"))
         } else {
             purchaseDate.format(DateTimeFormatter.ofPattern("MM/yyyy"))

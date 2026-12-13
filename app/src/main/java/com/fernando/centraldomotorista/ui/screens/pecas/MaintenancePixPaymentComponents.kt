@@ -103,6 +103,9 @@ fun MaintenancePixPaymentFlowHost(
     initialSource: PaymentSource?,
     creditBackVaultId: String?,
     creditBackAmount: BigDecimal,
+    lockedAccountId: String? = null,
+    showLinkCardCheckbox: Boolean = false,
+    onLinkCardAccountSelected: ((String) -> Unit)? = null,
     onDismissPixSheet: () -> Unit,
     onNavigateToManageAccounts: () -> Unit,
     onPixSourceConfirmed: (PaymentSource) -> Unit,
@@ -121,6 +124,9 @@ fun MaintenancePixPaymentFlowHost(
             initialSource = initialSource,
             creditBackVaultId = creditBackVaultId,
             creditBackAmount = creditBackAmount,
+            lockedAccountId = lockedAccountId,
+            showLinkCardCheckbox = showLinkCardCheckbox,
+            onLinkCardAccountSelected = onLinkCardAccountSelected,
             onNavigateToManageAccounts = onNavigateToManageAccounts,
             onConfirm = { source ->
                 onDismissPixSheet()

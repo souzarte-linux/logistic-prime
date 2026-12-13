@@ -42,6 +42,8 @@ import com.fernando.centraldomotorista.R
 import com.fernando.centraldomotorista.data.model.BankAccount
 import com.fernando.centraldomotorista.data.model.FixedCost
 import com.fernando.centraldomotorista.data.model.Vault
+import com.fernando.centraldomotorista.ui.screens.costcenter.cards.CardsOverviewTab
+import com.fernando.centraldomotorista.ui.screens.costcenter.cards.CardsOverviewViewModel
 import com.fernando.centraldomotorista.ui.screens.costcenter.components.AccountFormSheet
 import com.fernando.centraldomotorista.ui.screens.costcenter.components.FixedCostCatalogSheet
 import com.fernando.centraldomotorista.ui.screens.costcenter.components.FixedCostFormSheet
@@ -57,7 +59,8 @@ import kotlinx.coroutines.launch
 
 enum class CentroCustosTab(@StringRes val labelRes: Int) {
     CONTAS(R.string.cost_center_tab_accounts_vaults),
-    FIXOS(R.string.cost_center_tab_fixed_costs)
+    FIXOS(R.string.cost_center_tab_fixed_costs),
+    CARTOES(R.string.cost_center_tab_cards)
 }
 
 /**
@@ -76,11 +79,15 @@ fun CentroCustosScreen(
     aporteVaultId: String? = null,
     aporteAmount: String? = null,
     onNavigateBack: () -> Unit,
+    onNavigateToCardDetail: (String) -> Unit = {},
+    onNavigateToManageCards: () -> Unit = {},
     viewModel: AccountsVaultsViewModel = hiltViewModel(),
-    fixedCostsViewModel: FixedCostsViewModel = hiltViewModel()
+    fixedCostsViewModel: FixedCostsViewModel = hiltViewModel(),
+    cardsViewModel: CardsOverviewViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val fixedCostsState by fixedCostsViewModel.uiState.collectAsStateWithLifecycle()
+    val cardsState by cardsViewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -277,6 +284,18 @@ fun CentroCustosScreen(
                         onTogglePlannedWeekday = { fixedCostsViewModel.togglePlannedWeekday(it) },
                         onAddDayOff = { fixedCostsViewModel.addDayOff(it) },
                         onRemoveDayOff = { fixedCostsViewModel.removeDayOff(it) }
+                    )
+                }
+                CentroCustosTab.CARTOES -> {
+                    CardsOverviewTab(
+                        uiState = cardsState,
+                        onRetryLoad = { cardsViewModel.loadData() },
+                        onOpenCardDetail = onNavigateToCardDetail,
+                        onManageCards = onNavigateToManageCards,
+                        onNavigateToAccounts = { selectedTab = CentroCustosTab.CONTAS },
+                        onLinkDebitCard = { cardId, accountId ->
+                            cardsViewModel.linkDebitCardToAccount(cardId, accountId)
+                        }
                     )
                 }
             }

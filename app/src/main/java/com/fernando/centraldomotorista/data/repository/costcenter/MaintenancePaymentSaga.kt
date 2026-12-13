@@ -54,7 +54,8 @@ class MaintenancePaymentSaga @Inject constructor(
         operationId: String,
         totalAmount: BigDecimal,
         source: PaymentSource,
-        note: String? = null
+        note: String? = null,
+        kind: SettlementKind = SettlementKind.PIX
     ): LocalStepResult {
         val userId = requireUserId()
         val now = nowProvider()
@@ -76,7 +77,7 @@ class MaintenancePaymentSaga @Inject constructor(
                     id = existing?.id ?: UUID.randomUUID().toString(),
                     userId = userId,
                     expenseId = expenseId,
-                    kind = SettlementKind.PIX,
+                    kind = kind,
                     accountId = source.accountId,
                     vaultId = source.vaultId,
                     amount = safeTotal,
@@ -117,7 +118,8 @@ class MaintenancePaymentSaga @Inject constructor(
         operationId: String,
         newTotalAmount: BigDecimal,
         source: PaymentSource,
-        note: String? = null
+        note: String? = null,
+        kind: SettlementKind = SettlementKind.PIX
     ): LocalStepResult {
         val userId = requireUserId()
         val now = nowProvider()
@@ -132,7 +134,7 @@ class MaintenancePaymentSaga @Inject constructor(
                         id = existing?.id ?: UUID.randomUUID().toString(),
                         userId = userId,
                         expenseId = expenseId,
-                        kind = SettlementKind.PIX,
+                        kind = kind,
                         accountId = source.accountId,
                         vaultId = source.vaultId,
                         amount = safeTotal,
