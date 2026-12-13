@@ -1,5 +1,10 @@
 package com.fernando.centraldomotorista.ui.screens.costcenter.cards
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,9 +24,11 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -31,9 +38,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import com.fernando.centraldomotorista.data.model.CreditCard
 import com.fernando.centraldomotorista.data.repository.costcenter.CardOverviewItem
 import com.fernando.centraldomotorista.ui.screens.costcenter.cards.components.CardAccountLinkSheet
@@ -56,8 +65,30 @@ fun CardsOverviewTab(
     onOpenCardDetail: (String) -> Unit,
     onManageCards: () -> Unit,
     onNavigateToAccounts: () -> Unit,
-    onLinkDebitCard: (cardId: String, accountId: String) -> Unit
+    onLinkDebitCard: (cardId: String, accountId: String) -> Unit,
+    onSetReminderEnabled: (Boolean) -> Unit = {},
+    onToggleReminderOffset: (Int) -> Unit = {}
 ) {
+    val context = LocalContext.current
+    var hasNotificationPermission by remember {
+        mutableStateOf(
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+            } else {
+                true
+            }
+        )
+    }
+    var permissionDeniedOnce by remember { mutableStateOf(false) }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotificationPermission = granted
+        if (!granted) permissionDeniedOnce = true
+    }
     var linkingCard by remember { mutableStateOf<CreditCard?>(null) }
 
     when {
@@ -121,6 +152,94 @@ fun CardsOverviewTab(
                                     .defaultMinSize(minHeight = 44.dp)
                             ) {
                                 Text("Gerenciar cadastro de cartões")
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Lembretes de fatura",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Switch(
+                                    checked = uiState.reminderEnabled,
+                                    onCheckedChange = onSetReminderEnabled
+                                )
+                            }
+                            if (uiState.reminderEnabled) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    FilterChip(
+                                        selected = 7 in uiState.reminderOffsets,
+                                        onClick = { onToggleReminderOffset(7) },
+                                        label = { Text("7 dias antes", fontSize = 12.sp) }
+                                    )
+                                    FilterChip(
+                                        selected = 1 in uiState.reminderOffsets,
+                                        onClick = { onToggleReminderOffset(1) },
+                                        label = { Text("1 dia antes", fontSize = 12.sp) }
+                                    )
+                                }
+                            }
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission) {
+                                if (!permissionDeniedOnce) {
+                                    OutlinedButton(
+                                        onClick = { permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text("Ativar lembretes de fatura", color = OrangeNeon, fontWeight = FontWeight.Bold)
+                                    }
+                                } else {
+                                    Text(
+                                        text = "Lembretes desativados no sistema",
+                                        fontSize = 12.sp,
+                                        color = YellowGold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (!hasNotificationPermission && uiState.upcomingAlerts.isNotEmpty()) {
+                    item {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = YellowGold.copy(alpha = 0.14f)),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "FATURAS QUE FECHAM OU VENCEM EM ATÉ 7 DIAS",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = YellowGold
+                                )
+                                uiState.upcomingAlerts.forEach { inv ->
+                                    Text(
+                                        text = "• ${inv.card.nickname}: ${inv.remainingAmount.formatCurrency()} (fecha ${inv.closingDate.format(ddMmFormatter)}, vence ${inv.dueDate.format(ddMmFormatter)})",
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
                             }
                         }
                     }

@@ -295,7 +295,9 @@ fun CentroCustosScreen(
                         onNavigateToAccounts = { selectedTab = CentroCustosTab.CONTAS },
                         onLinkDebitCard = { cardId, accountId ->
                             cardsViewModel.linkDebitCardToAccount(cardId, accountId)
-                        }
+                        },
+                        onSetReminderEnabled = { cardsViewModel.setReminderEnabled(it) },
+                        onToggleReminderOffset = { cardsViewModel.toggleReminderOffset(it) }
                     )
                 }
             }

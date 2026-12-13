@@ -9,6 +9,7 @@ import com.fernando.centraldomotorista.auth.UserSession
 import com.fernando.centraldomotorista.data.local.UserDatabaseGuard
 import com.fernando.centraldomotorista.data.repository.ExpenseDeletionHooks
 import com.fernando.centraldomotorista.data.repository.costcenter.SettlementReverter
+import com.fernando.centraldomotorista.notification.ReminderScheduler
 import com.fernando.centraldomotorista.sync.SyncScheduler
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
@@ -35,6 +36,9 @@ class LogisticPrimeApplication : Application(), Configuration.Provider {
     @Inject
     lateinit var settlementReverter: SettlementReverter
 
+    @Inject
+    lateinit var reminderScheduler: ReminderScheduler
+
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     override val workManagerConfiguration: Configuration
@@ -59,6 +63,9 @@ class LogisticPrimeApplication : Application(), Configuration.Provider {
                 syncScheduler.schedulePeriodicSync()
                 syncScheduler.scheduleSettlementReconciler()
                 syncScheduler.scheduleReserveAllocationReconciler()
+            }
+            if (::reminderScheduler.isInitialized) {
+                reminderScheduler.scheduleDailyReminders()
             }
         } catch (e: Exception) {
             Log.w("LogisticPrimeApp", "Falha ao agendar periodic sync: ${e.message}")
