@@ -61,6 +61,7 @@ import com.fernando.centraldomotorista.data.model.AccountType
 import com.fernando.centraldomotorista.data.model.BankAccount
 import com.fernando.centraldomotorista.data.model.Vault
 import com.fernando.centraldomotorista.data.model.VaultPurpose
+import com.fernando.centraldomotorista.data.repository.costcenter.VaultReserveProgress
 import com.fernando.centraldomotorista.ui.common.cards.CollapsibleSectionCard
 import com.fernando.centraldomotorista.ui.screens.costcenter.components.SyncStatusChip
 import com.fernando.centraldomotorista.ui.screens.costcenter.components.VaultMovementMode
@@ -69,6 +70,7 @@ import com.fernando.centraldomotorista.ui.theme.CentralDoMotoristaTheme
 import com.fernando.centraldomotorista.ui.theme.GreenNeon
 import com.fernando.centraldomotorista.ui.theme.OrangeNeon
 import com.fernando.centraldomotorista.ui.theme.RedAlert
+import com.fernando.centraldomotorista.ui.theme.YellowGold
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.Instant
@@ -243,6 +245,7 @@ fun AccountsVaultsTab(
                             vaults = accountVaults,
                             balancesByVaultId = uiState.balancesByVaultId,
                             maintenanceVaultId = uiState.maintenanceVaultId,
+                            reserveProgressByVaultId = uiState.reserveProgressByVaultId,
                             onEditAccount = { onEditAccount(account) },
                             onArchiveAccount = { onArchiveAccount(account) },
                             onAddVault = { onAddVault(account.id) },
@@ -411,6 +414,7 @@ private fun AccountSectionCard(
     vaults: List<Vault>,
     balancesByVaultId: Map<String, BigDecimal>,
     maintenanceVaultId: String?,
+    reserveProgressByVaultId: Map<String, VaultReserveProgress> = emptyMap(),
     onEditAccount: () -> Unit,
     onArchiveAccount: () -> Unit,
     onAddVault: () -> Unit,
@@ -496,6 +500,7 @@ private fun AccountSectionCard(
                     vault = vault,
                     balance = balancesByVaultId[vault.id] ?: vault.initialBalance,
                     isMaintenanceVault = vault.id == maintenanceVaultId,
+                    reserveProgress = reserveProgressByVaultId[vault.id],
                     onAportar = { onVaultMovement(vault, VaultMovementMode.APORTE) },
                     onRetirar = { onVaultMovement(vault, VaultMovementMode.RETIRADA) },
                     onTransferir = { onVaultMovement(vault, VaultMovementMode.TRANSFERENCIA) },
@@ -515,6 +520,7 @@ private fun VaultItemCard(
     vault: Vault,
     balance: BigDecimal,
     isMaintenanceVault: Boolean,
+    reserveProgress: VaultReserveProgress? = null,
     onAportar: () -> Unit,
     onRetirar: () -> Unit,
     onTransferir: () -> Unit,
@@ -590,6 +596,16 @@ private fun VaultItemCard(
                         containerColor = OrangeNeon.copy(alpha = 0.12f),
                         labelColor = OrangeNeon
                     )
+                )
+            }
+
+            if (reserveProgress != null) {
+                val missingColor = if (reserveProgress.missing > BigDecimal.ZERO) YellowGold else GreenNeon
+                Text(
+                    text = "Reserva devida ${reserveProgress.due.formatCurrency()} · Aportado ${reserveProgress.deposited.formatCurrency()} · Falta ${reserveProgress.missing.formatCurrency()}",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = missingColor
                 )
             }
 

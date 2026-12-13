@@ -1,6 +1,7 @@
 package com.fernando.centraldomotorista.di
 
 import com.fernando.centraldomotorista.data.repository.costcenter.BankAccountRepository
+import com.fernando.centraldomotorista.data.repository.costcenter.CostCenterSnapshotProvider
 import com.fernando.centraldomotorista.data.repository.costcenter.LedgerRepository
 import com.fernando.centraldomotorista.data.repository.costcenter.MaintenancePaymentSaga
 import com.fernando.centraldomotorista.data.repository.costcenter.SettlementRepository
@@ -17,4 +18,5 @@ interface CostCenterEntryPoint {
     fun ledgerRepository(): LedgerRepository
     fun settlementRepository(): SettlementRepository
     fun maintenancePaymentSaga(): MaintenancePaymentSaga
+    fun costCenterSnapshotProvider(): CostCenterSnapshotProvider
 }

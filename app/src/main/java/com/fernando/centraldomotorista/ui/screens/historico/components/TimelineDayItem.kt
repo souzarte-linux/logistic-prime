@@ -18,9 +18,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fernando.centraldomotorista.data.model.TransactionItem
 import com.fernando.centraldomotorista.ui.screens.historico.DayGroup
+import com.fernando.centraldomotorista.ui.screens.historico.DayReserveUi
 import com.fernando.centraldomotorista.ui.screens.historico.TransactionCard
 import com.fernando.centraldomotorista.ui.theme.OrangeNeon
 import com.fernando.centraldomotorista.ui.theme.RedAlert
+import com.fernando.centraldomotorista.ui.theme.YellowGold
 import java.math.BigDecimal
 import java.text.NumberFormat
 import java.util.Locale
@@ -47,7 +49,8 @@ fun TimelineDayItem(
     isLast: Boolean,
     onEditTransaction: (TransactionItem) -> Unit,
     onDeleteTransaction: (TransactionItem) -> Unit,
-    onClickTransaction: (TransactionItem) -> Unit = {}
+    onClickTransaction: (TransactionItem) -> Unit = {},
+    dayReserve: DayReserveUi? = null
 ) {
     Row(
         modifier = Modifier
@@ -114,11 +117,12 @@ fun TimelineDayItem(
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             // Título do Dia (ex: TERÇA-FEIRA, 15 DE SET)
-            Box(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(24.dp),
-                contentAlignment = Alignment.CenterStart
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = day.label.uppercase(Locale.ROOT),
@@ -129,6 +133,23 @@ fun TimelineDayItem(
                         letterSpacing = 0.5.sp
                     )
                 )
+                if (dayReserve != null) {
+                    val reserveText = when {
+                        dayReserve.kmNaoInformado -> "km não informado"
+                        dayReserve.amount > BigDecimal.ZERO -> "Separar: ${dayReserve.amount.formatCurrency()}"
+                        else -> null
+                    }
+                    if (reserveText != null) {
+                        Text(
+                            text = reserveText,
+                            style = TextStyle(
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (dayReserve.kmNaoInformado) YellowGold else OrangeNeon
+                            )
+                        )
+                    }
+                }
             }
 
             // Lista de Transações do Dia

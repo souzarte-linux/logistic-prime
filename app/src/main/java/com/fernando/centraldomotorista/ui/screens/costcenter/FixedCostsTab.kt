@@ -57,6 +57,8 @@ import com.fernando.centraldomotorista.data.model.FixedCost
 import com.fernando.centraldomotorista.data.model.FixedCostCategory
 import com.fernando.centraldomotorista.data.model.FixedCostPeriodicity
 import com.fernando.centraldomotorista.data.model.FixedCostVersion
+import com.fernando.centraldomotorista.data.model.ReserveMode
+import com.fernando.centraldomotorista.ui.screens.costcenter.components.ReserveSettingsSection
 import com.fernando.centraldomotorista.ui.screens.relatorios.formatCurrency
 import com.fernando.centraldomotorista.ui.theme.BlueInfo
 import com.fernando.centraldomotorista.ui.theme.CentralDoMotoristaTheme
@@ -80,7 +82,11 @@ fun FixedCostsTab(
     onRegisterPayment: (FixedCostItemUi) -> Unit,
     onEditCost: (FixedCostItemUi) -> Unit,
     onToggleActive: (FixedCost) -> Unit,
-    onDeleteCost: (FixedCost) -> Unit
+    onDeleteCost: (FixedCost) -> Unit,
+    onUpdateReserveMode: (ReserveMode) -> Unit = {},
+    onTogglePlannedWeekday: (Int) -> Unit = {},
+    onAddDayOff: (LocalDate) -> Unit = {},
+    onRemoveDayOff: (String) -> Unit = {}
 ) {
     when {
         uiState.isLoading -> {
@@ -213,6 +219,16 @@ fun FixedCostsTab(
                             )
                         }
                     }
+                }
+
+                item {
+                    ReserveSettingsSection(
+                        settings = uiState.settings,
+                        onUpdateMode = onUpdateReserveMode,
+                        onToggleWeekday = onTogglePlannedWeekday,
+                        onAddDayOff = onAddDayOff,
+                        onRemoveDayOff = onRemoveDayOff
+                    )
                 }
 
                 item { Spacer(modifier = Modifier.height(64.dp)) }

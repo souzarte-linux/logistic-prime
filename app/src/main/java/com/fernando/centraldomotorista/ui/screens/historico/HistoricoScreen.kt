@@ -54,9 +54,11 @@ import com.fernando.centraldomotorista.ui.common.period.PeriodPreset
 import com.fernando.centraldomotorista.ui.common.period.PeriodSelector
 import com.fernando.centraldomotorista.ui.components.RouteDetailsDialog
 import com.fernando.centraldomotorista.ui.components.TransactionDetailsDialog
+import com.fernando.centraldomotorista.ui.screens.historico.components.RealProfitCard
 import com.fernando.centraldomotorista.ui.screens.historico.components.TimelineDayItem
 import com.fernando.centraldomotorista.ui.theme.*
 import java.math.BigDecimal
+import java.time.LocalDate
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -70,6 +72,7 @@ private fun BigDecimal.formatCurrency(): String {
 fun HistoricoScreen(
     viewModel: HistoricoViewModel = viewModel(),
     onNavigateToEdit: (String) -> Unit = {},
+    onNavigateToCostCenter: (String) -> Unit = {},
     onOpenDrawer: () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -255,7 +258,7 @@ fun HistoricoScreen(
                     // 4. Card "SALDO DO PERÍODO" (Dinâmico)
                     item {
                         SaldoDeHojeCard(
-                            cardTitle = uiState.saldoCardTitle,
+                            cardTitle = "${uiState.saldoCardTitle} (CAIXA)",
                             saldoHoje = uiState.saldoPeriodo,
                             entradasHoje = uiState.entradasPeriodo,
                             saidasHoje = uiState.saidasPeriodo,
@@ -264,6 +267,15 @@ fun HistoricoScreen(
                             faltamParaMeta = uiState.faltamParaMeta,
                             onEditGoalClick = { viewModel.openEditGoalDialog() }
                         )
+                    }
+
+                    uiState.realProfitMetrics?.let { realMetrics ->
+                        item {
+                            RealProfitCard(
+                                metrics = realMetrics,
+                                onNavigateToCostCenter = onNavigateToCostCenter
+                            )
+                        }
                     }
 
                     // 5. Lista Hierárquica de Meses / Semanas / Dias
@@ -284,6 +296,7 @@ fun HistoricoScreen(
                                 month = monthGroup,
                                 isExpanded = isExpanded,
                                 expandedWeeks = uiState.expandedWeeks,
+                                dayReserveByDate = uiState.dayReserveByDate,
                                 onToggleMonth = { viewModel.toggleMonth(monthGroup.monthKey) },
                                 onToggleWeek = { viewModel.toggleWeek(it) },
                                 onEditTransaction = { tx ->
@@ -991,6 +1004,7 @@ fun MonthAccordionItem(
     month: MonthGroup,
     isExpanded: Boolean,
     expandedWeeks: Set<String>,
+    dayReserveByDate: Map<LocalDate, DayReserveUi> = emptyMap(),
     onToggleMonth: () -> Unit,
     onToggleWeek: (String) -> Unit,
     onEditTransaction: (TransactionItem) -> Unit,
@@ -1072,6 +1086,7 @@ fun MonthAccordionItem(
                     WeekAccordionItem(
                         week = week,
                         isExpanded = isWeekExpanded,
+                        dayReserveByDate = dayReserveByDate,
                         onToggleWeek = { onToggleWeek(week.weekKey) },
                         onEditTransaction = onEditTransaction,
                         onDeleteTransaction = onDeleteTransaction,
@@ -1119,6 +1134,7 @@ fun MonthAccordionItem(
 fun WeekAccordionItem(
     week: WeekGroup,
     isExpanded: Boolean,
+    dayReserveByDate: Map<LocalDate, DayReserveUi> = emptyMap(),
     onToggleWeek: () -> Unit,
     onEditTransaction: (TransactionItem) -> Unit,
     onDeleteTransaction: (TransactionItem) -> Unit,
@@ -1202,7 +1218,8 @@ fun WeekAccordionItem(
                         isLast = index == week.days.lastIndex,
                         onEditTransaction = onEditTransaction,
                         onDeleteTransaction = onDeleteTransaction,
-                        onClickTransaction = onClickTransaction
+                        onClickTransaction = onClickTransaction,
+                        dayReserve = dayReserveByDate[day.date]
                     )
                 }
 

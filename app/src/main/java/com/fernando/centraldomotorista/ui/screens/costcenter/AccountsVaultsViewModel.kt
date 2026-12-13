@@ -16,7 +16,9 @@ import com.fernando.centraldomotorista.data.repository.costcenter.BankAccountRep
 import com.fernando.centraldomotorista.data.repository.costcenter.CostCenterSettingsRepository
 import com.fernando.centraldomotorista.data.repository.costcenter.InsufficientVaultBalance
 import com.fernando.centraldomotorista.data.repository.costcenter.LedgerRepository
+import com.fernando.centraldomotorista.data.repository.costcenter.ReserveProgressRepository
 import com.fernando.centraldomotorista.data.repository.costcenter.VaultRepository
+import com.fernando.centraldomotorista.data.repository.costcenter.VaultReserveProgress
 import com.fernando.centraldomotorista.sync.SyncEngine
 import com.fernando.centraldomotorista.sync.SyncScheduler
 import com.fernando.centraldomotorista.ui.screens.relatorios.formatCurrency
@@ -65,7 +67,8 @@ data class AccountsVaultsUiState(
     val statementVault: Vault? = null,
     val statementEntries: List<LedgerEntry> = emptyList(),
     val isSubmitting: Boolean = false,
-    val snackbarMessage: UiText? = null
+    val snackbarMessage: UiText? = null,
+    val reserveProgressByVaultId: Map<String, VaultReserveProgress> = emptyMap()
 )
 
 private data class MainData(
@@ -85,8 +88,28 @@ class AccountsVaultsViewModel @Inject constructor(
     private val settingsRepository: CostCenterSettingsRepository,
     private val localDatabaseProvider: LocalDatabaseProvider,
     private val userSession: UserSession,
-    private val syncScheduler: SyncScheduler
+    private val syncScheduler: SyncScheduler,
+    private val reserveProgressRepository: ReserveProgressRepository?
 ) : ViewModel() {
+
+    constructor(
+        bankAccountRepository: BankAccountRepository,
+        vaultRepository: VaultRepository,
+        ledgerRepository: LedgerRepository,
+        settingsRepository: CostCenterSettingsRepository,
+        localDatabaseProvider: LocalDatabaseProvider,
+        userSession: UserSession,
+        syncScheduler: SyncScheduler
+    ) : this(
+        bankAccountRepository,
+        vaultRepository,
+        ledgerRepository,
+        settingsRepository,
+        localDatabaseProvider,
+        userSession,
+        syncScheduler,
+        null
+    )
 
     private companion object {
         const val TAG = "AccountsVaultsVM"
@@ -129,6 +152,9 @@ class AccountsVaultsViewModel @Inject constructor(
                     _uiState.update { it.copy(isLoading = false, errorMessage = msg) }
                 }
             }.collect { data ->
+                val progressMap = runCatching {
+                    reserveProgressRepository?.computeProgress()?.associateBy { it.vault.id }.orEmpty()
+                }.getOrDefault(emptyMap())
                 _uiState.update { current ->
                     current.copy(
                         isLoading = false,
@@ -138,6 +164,7 @@ class AccountsVaultsViewModel @Inject constructor(
                         balancesByVaultId = data.balancesByVaultId,
                         totalInVaults = data.totalInVaults,
                         maintenanceVaultId = data.maintenanceVaultId,
+                        reserveProgressByVaultId = progressMap,
                         statementVault = current.statementVault?.let { sv ->
                             data.vaults.find { v -> v.id == sv.id } ?: sv
                         }
