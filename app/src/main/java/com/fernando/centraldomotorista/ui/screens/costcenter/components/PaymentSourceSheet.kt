@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -75,6 +76,9 @@ fun PaymentSourceSheet(
     initialSource: PaymentSource? = null,
     creditBackVaultId: String? = null,
     creditBackAmount: BigDecimal = BigDecimal.ZERO,
+    lockedAccountId: String? = null,
+    showLinkCardCheckbox: Boolean = false,
+    onLinkCardAccountSelected: ((String) -> Unit)? = null,
     onNavigateToManageAccounts: () -> Unit,
     onConfirm: (PaymentSource) -> Unit,
     onDismiss: () -> Unit
@@ -84,12 +88,14 @@ fun PaymentSourceSheet(
         paymentAmount.max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP)
     }
 
-    var selectedAccountId by rememberSaveable(activeAccounts.size, initialSource?.accountId) {
+    var selectedAccountId by rememberSaveable(activeAccounts.size, initialSource?.accountId, lockedAccountId) {
         mutableStateOf(
-            initialSource?.accountId?.takeIf { id -> activeAccounts.any { it.id == id } }
+            lockedAccountId?.takeIf { id -> activeAccounts.any { it.id == id } }
+                ?: initialSource?.accountId?.takeIf { id -> activeAccounts.any { it.id == id } }
                 ?: activeAccounts.firstOrNull()?.id.orEmpty()
         )
     }
+    var linkCardChecked by rememberSaveable(showLinkCardCheckbox) { mutableStateOf(true) }
     val selectedAccount = activeAccounts.firstOrNull { it.id == selectedAccountId } ?: activeAccounts.firstOrNull()
 
     val accountVaults = remember(vaultOptions, selectedAccount?.id) {
@@ -288,8 +294,12 @@ fun PaymentSourceSheet(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         ExposedDropdownMenuBox(
-                            expanded = accountExpanded,
-                            onExpandedChange = { accountExpanded = !accountExpanded },
+                            expanded = accountExpanded && lockedAccountId == null,
+                            onExpandedChange = {
+                                if (lockedAccountId == null) {
+                                    accountExpanded = !accountExpanded
+                                }
+                            },
                             modifier = Modifier.weight(1f)
                         ) {
                             OutlinedTextField(
@@ -454,11 +464,33 @@ fun PaymentSourceSheet(
                     }
                 }
 
+                if (showLinkCardCheckbox) {
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = linkCardChecked,
+                                onCheckedChange = { linkCardChecked = it }
+                            )
+                            Text(
+                                text = "Vincular este cartão a esta conta",
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+
                 item {
                     Spacer(modifier = Modifier.height(4.dp))
                     Button(
                         onClick = {
                             val account = selectedAccount ?: return@Button
+                            if (showLinkCardCheckbox && linkCardChecked) {
+                                onLinkCardAccountSelected?.invoke(account.id)
+                            }
                             if (selectedVaultOption == null) {
                                 onConfirm(
                                     PaymentSource(

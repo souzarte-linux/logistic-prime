@@ -64,6 +64,7 @@ data class PartMaintenanceUiState(
     // Centro de Custos / PIX (F4)
     val availableAccounts: List<BankAccount> = emptyList(),
     val availableVaults: List<VaultOption> = emptyList(),
+    val debitCardLinkedAccountIds: Map<String, String> = emptyMap(),
     val paymentSource: PaymentSource? = null,
     val originalSettlement: ExpenseSettlement? = null,
     val pendingExpenseId: String? = null,
@@ -223,6 +224,7 @@ class PartMaintenanceViewModel(
                     availableOperators = operators,
                     availableAccounts = accounts,
                     availableVaults = vaultOptions,
+                    debitCardLinkedAccountIds = loadDebitCardLinksInternal(),
                     isLoading = false
                 )
             }
@@ -232,13 +234,24 @@ class PartMaintenanceViewModel(
     fun refreshCostCenterSources() {
         scope.launch {
             val (accounts, vaultOptions) = loadCostCenterSourcesInternal()
+            val links = loadDebitCardLinksInternal()
             _uiState.update {
                 it.copy(
                     availableAccounts = accounts,
-                    availableVaults = vaultOptions
+                    availableVaults = vaultOptions,
+                    debitCardLinkedAccountIds = links
                 )
             }
         }
+    }
+
+    private suspend fun loadDebitCardLinksInternal(): Map<String, String> {
+        val repo = costCenterEntryPoint?.cardAccountLinkRepository() ?: return emptyMap()
+        return runCatching {
+            repo.observeAll().firstOrNull().orEmpty()
+                .filter { it.deletedAt == null }
+                .associate { it.cardId to it.accountId }
+        }.getOrDefault(emptyMap())
     }
 
     private suspend fun loadCostCenterSourcesInternal(): Pair<List<BankAccount>, List<VaultOption>> {
@@ -628,7 +641,20 @@ class PartMaintenanceViewModel(
         return if (vaultId != null && orig.vaultId == vaultId) orig.vaultAmount else BigDecimal.ZERO
     }
 
-    fun onCardPaymentConfirmed(cardData: CardPaymentData) = _uiState.update { it.copy(cardPaymentData = cardData, paymentMethod = "cartao") }
+    fun onCardPaymentConfirmed(cardData: CardPaymentData) {
+        _uiState.update { it.copy(cardPaymentData = cardData, paymentMethod = "cartao", paymentSource = null) }
+    }
+
+    fun linkDebitCardToAccount(cardId: String, accountId: String) {
+        scope.launch {
+            val repo = costCenterEntryPoint?.cardAccountLinkRepository() ?: return@launch
+            runCatching { repo.link(cardId, accountId) }.onSuccess {
+                _uiState.update { state ->
+                    state.copy(debitCardLinkedAccountIds = state.debitCardLinkedAccountIds + (cardId to accountId))
+                }
+            }
+        }
+    }
 
     fun addCardBrand(name: String) {
         scope.launch {
@@ -805,14 +831,20 @@ class PartMaintenanceViewModel(
             _uiState.update { it.copy(isSaving = true, error = null, errorUiText = null) }
 
             val isPixWithAmount = state.paymentMethod == "pix" && amountDecimal != null && amountDecimal > BigDecimal.ZERO
+            val selectedDebitCard = state.availableCards.firstOrNull {
+                it.id == state.cardPaymentData?.cardId && it.cardType.equals("debito", ignoreCase = true)
+            }
+            val isDebitWithAmount = state.paymentMethod == "cartao" && selectedDebitCard != null &&
+                amountDecimal != null && amountDecimal > BigDecimal.ZERO
+            val requiresSettlement = isPixWithAmount || isDebitWithAmount
             var activeAccounts = state.availableAccounts.filter { it.active && it.deletedAt == null }
-            if (isPixWithAmount && bankAccountRepository != null) {
+            if (requiresSettlement && bankAccountRepository != null) {
                 val (freshAccounts, freshVaults) = loadCostCenterSourcesInternal()
                 _uiState.update { it.copy(availableAccounts = freshAccounts, availableVaults = freshVaults) }
                 activeAccounts = freshAccounts.filter { it.active && it.deletedAt == null }
             }
 
-            if (isPixWithAmount && activeAccounts.isNotEmpty()) {
+            if (requiresSettlement && activeAccounts.isNotEmpty()) {
                 val source = state.paymentSource
                 if (source == null) {
                     _uiState.update {
@@ -892,13 +924,15 @@ class PartMaintenanceViewModel(
                     activeOpIdForSaga = opId
                     _uiState.update { it.copy(pendingExpenseId = expId, pendingOperationId = opId) }
 
+                    val settlementKind = if (isDebitWithAmount) SettlementKind.DEBITO else SettlementKind.PIX
                     val localResult = if (isNewExpense) {
                         saga.beginLocalPixPayment(
                             expenseId = expId,
                             operationId = opId,
                             totalAmount = amountDecimal,
                             source = source,
-                            note = "Manutenção: $trimmedPartName"
+                            note = "Manutenção: $trimmedPartName",
+                            kind = settlementKind
                         )
                     } else {
                         saga.applyPixEdit(
@@ -906,7 +940,8 @@ class PartMaintenanceViewModel(
                             operationId = opId,
                             newTotalAmount = amountDecimal,
                             source = source,
-                            note = "Manutenção: $trimmedPartName"
+                            note = "Manutenção: $trimmedPartName",
+                            kind = settlementKind
                         )
                     }
 

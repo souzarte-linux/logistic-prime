@@ -1,6 +1,7 @@
 package com.fernando.centraldomotorista.di
 
 import com.fernando.centraldomotorista.data.repository.costcenter.BankAccountRepository
+import com.fernando.centraldomotorista.data.repository.costcenter.CardAccountLinkRepository
 import com.fernando.centraldomotorista.data.repository.costcenter.CostCenterSnapshotProvider
 import com.fernando.centraldomotorista.data.repository.costcenter.LedgerRepository
 import com.fernando.centraldomotorista.data.repository.costcenter.MaintenancePaymentSaga
@@ -21,4 +22,5 @@ interface CostCenterEntryPoint {
     fun maintenancePaymentSaga(): MaintenancePaymentSaga
     fun costCenterSnapshotProvider(): CostCenterSnapshotProvider
     fun reserveAllocationService(): ReserveAllocationService
+    fun cardAccountLinkRepository(): CardAccountLinkRepository
 }

@@ -46,7 +46,8 @@ fun CardManagementScreen(
     creditCardsViewModel: CreditCardsViewModel = viewModel(),
     emissoresViewModel: EmissoresViewModel = viewModel(),
     bandeirasViewModel: BandeirasViewModel = viewModel(),
-    onNavigateBack: () -> Unit
+    onNavigateBack: () -> Unit,
+    onNavigateToCardDetail: (String) -> Unit = {}
 ) {
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
     val tabs = listOf("Meus Cartões", "Emissores", "Bandeiras")
@@ -227,7 +228,8 @@ fun CardManagementScreen(
                     // ABA 1: MEUS CARTÕES
                     CardsTabContent(
                         uiState = cardsUiState,
-                        viewModel = creditCardsViewModel
+                        viewModel = creditCardsViewModel,
+                        onNavigateToCardDetail = onNavigateToCardDetail
                     )
                 }
                 1 -> {
@@ -489,7 +491,8 @@ fun CardManagementScreen(
 @Composable
 private fun CardsTabContent(
     uiState: CreditCardsUiState,
-    viewModel: CreditCardsViewModel
+    viewModel: CreditCardsViewModel,
+    onNavigateToCardDetail: (String) -> Unit = {}
 ) {
     if (uiState.isLoading) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -580,7 +583,8 @@ private fun CardsTabContent(
                 operatorName = operator,
                 onEdit = { viewModel.openEditDialog(card) },
                 onToggleActive = { active -> viewModel.toggleCardActive(card, active) },
-                onDelete = { viewModel.deleteCard(card.id) }
+                onDelete = { viewModel.deleteCard(card.id) },
+                onViewDetail = { onNavigateToCardDetail(card.id) }
             )
         }
     }

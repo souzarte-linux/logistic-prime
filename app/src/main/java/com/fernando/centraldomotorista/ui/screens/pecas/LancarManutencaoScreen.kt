@@ -818,12 +818,21 @@ fun LancarManutencaoScreen(
             onConfirm = { cardData ->
                 viewModel.onCardPaymentConfirmed(cardData)
                 showCardModal = false
+                val selectedCard = uiState.availableCards.firstOrNull { it.id == cardData.cardId }
+                if (selectedCard != null && selectedCard.cardType.equals("debito", ignoreCase = true)) {
+                    showPixSheet = true
+                }
             },
             onDismiss = { showCardModal = false }
         )
     }
 
     val activeOriginalSettlement = uiState.originalSettlement?.takeIf { it.status != SettlementStatus.ABORTADA }
+    val selectedDebitCardId = uiState.cardPaymentData?.cardId?.takeIf { cId ->
+        uiState.paymentMethod == "cartao" &&
+            uiState.availableCards.any { it.id == cId && it.cardType.equals("debito", ignoreCase = true) }
+    }
+    val lockedDebitAccountId = selectedDebitCardId?.let { uiState.debitCardLinkedAccountIds[it] }
     MaintenancePixPaymentFlowHost(
         showPixSheet = showPixSheet,
         paymentAmount = uiState.totalAmountText.toBigDecimalOrNull() ?: BigDecimal.ZERO,
@@ -832,6 +841,11 @@ fun LancarManutencaoScreen(
         initialSource = uiState.paymentSource,
         creditBackVaultId = activeOriginalSettlement?.vaultId,
         creditBackAmount = activeOriginalSettlement?.vaultAmount ?: BigDecimal.ZERO,
+        lockedAccountId = lockedDebitAccountId,
+        showLinkCardCheckbox = selectedDebitCardId != null && lockedDebitAccountId == null,
+        onLinkCardAccountSelected = { accId ->
+            selectedDebitCardId?.let { cardId -> viewModel.linkDebitCardToAccount(cardId, accId) }
+        },
         onDismissPixSheet = { showPixSheet = false },
         onNavigateToManageAccounts = onNavigateToManageAccounts,
         onPixSourceConfirmed = { source -> viewModel.onPixSourceConfirmed(source) },

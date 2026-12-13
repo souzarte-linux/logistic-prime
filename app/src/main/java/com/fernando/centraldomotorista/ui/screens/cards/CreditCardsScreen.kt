@@ -41,7 +41,8 @@ val CARD_TYPES = listOf(
 @Composable
 fun CreditCardsScreen(
     viewModel: CreditCardsViewModel = viewModel(),
-    onNavigateBack: () -> Unit
+    onNavigateBack: () -> Unit,
+    onNavigateToCardDetail: (String) -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -175,7 +176,8 @@ fun CreditCardsScreen(
                         operatorName = operator,
                         onEdit = { viewModel.openEditDialog(card) },
                         onToggleActive = { active -> viewModel.toggleCardActive(card, active) },
-                        onDelete = { viewModel.deleteCard(card.id) }
+                        onDelete = { viewModel.deleteCard(card.id) },
+                        onViewDetail = { onNavigateToCardDetail(card.id) }
                     )
                 }
             }
@@ -199,7 +201,8 @@ fun CreditCardItem(
     operatorName: String,
     onEdit: () -> Unit,
     onToggleActive: (Boolean) -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onViewDetail: (() -> Unit)? = null
 ) {
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
@@ -331,6 +334,16 @@ fun CreditCardItem(
 
                 IconButton(onClick = { showDeleteConfirm = true }) {
                     Icon(Icons.Default.DeleteOutline, contentDescription = "Excluir", tint = RedAlert)
+                }
+            }
+
+            if (onViewDetail != null && !card.cardType.equals("voucher", ignoreCase = true)) {
+                val label = if (card.cardType.equals("debito", ignoreCase = true)) "Ver extrato" else "Ver fatura"
+                OutlinedButton(
+                    onClick = onViewDetail,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(label, color = OrangeNeon, fontWeight = FontWeight.Bold)
                 }
             }
         }
