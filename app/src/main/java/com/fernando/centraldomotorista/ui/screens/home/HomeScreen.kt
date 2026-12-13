@@ -63,6 +63,7 @@ import com.fernando.centraldomotorista.data.repository.ReceivableItem
 import com.fernando.centraldomotorista.data.repository.TipoAlertaManutencao
 import com.fernando.centraldomotorista.navigation.Screen
 import com.fernando.centraldomotorista.ui.components.RouteDetailsDialog
+import com.fernando.centraldomotorista.ui.screens.home.components.TodayReserveChip
 import com.fernando.centraldomotorista.ui.theme.*
 import java.math.BigDecimal
 import java.net.URL
@@ -348,6 +349,8 @@ fun HomeScreen(
                                             fontSize = 38.sp,
                                             fontWeight = FontWeight.Black
                                         )
+
+                                        TodayReserveChip(uiState.todayReserve)
 
                                         // Detalhamento de Entradas vs Saídas do Dia (Item 2.1)
                                         Row(

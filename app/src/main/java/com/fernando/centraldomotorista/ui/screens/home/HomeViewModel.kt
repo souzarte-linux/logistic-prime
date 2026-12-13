@@ -22,7 +22,19 @@ import java.math.BigDecimal
 
 import com.fernando.centraldomotorista.data.repository.PartMaintenanceAlertItem
 import com.fernando.centraldomotorista.data.repository.ReceivableItem
+import com.fernando.centraldomotorista.LogisticPrimeApplication
 import com.fernando.centraldomotorista.data.repository.TipoAlertaManutencao
+import com.fernando.centraldomotorista.data.repository.costcenter.CostCenterSnapshot
+import com.fernando.centraldomotorista.data.repository.costcenter.CostCenterSnapshotProvider
+import com.fernando.centraldomotorista.di.CostCenterEntryPoint
+import com.fernando.centraldomotorista.util.CostCenterCalculator
+import com.fernando.centraldomotorista.util.ReserveSuggestionCalculator
+import com.fernando.centraldomotorista.util.ReserveSuggestionResult
+import com.fernando.centraldomotorista.util.WearDayResult
+import dagger.hilt.android.EntryPointAccessors
+import java.math.RoundingMode
+import java.time.LocalDate
+import java.time.ZoneId
 
 data class HomeUiState(
     val profile: Profile? = null,
@@ -44,12 +56,21 @@ data class HomeUiState(
     val notificacoes: List<AppNotification> = emptyList(),
     val loading: Boolean = false,
     val error: String? = null,
-    val actionMessage: String? = null
+    val actionMessage: String? = null,
+    val todayReserve: BigDecimal? = null
 )
 
 class HomeViewModel(
-    private val homeRepository: HomeRepository = HomeRepository()
+    private val homeRepository: HomeRepository = HomeRepository(),
+    private val costCenterSnapshotProviderParam: CostCenterSnapshotProvider? = null
 ) : ViewModel() {
+
+    private val snapshotProvider: CostCenterSnapshotProvider? by lazy {
+        costCenterSnapshotProviderParam ?: LogisticPrimeApplication.appContext?.let { ctx ->
+            runCatching { EntryPointAccessors.fromApplication(ctx, CostCenterEntryPoint::class.java) }
+                .getOrNull()?.costCenterSnapshotProvider()
+        }
+    }
 
     private val _uiState = MutableStateFlow(HomeUiState(loading = true))
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
@@ -127,6 +148,10 @@ class HomeViewModel(
                     fullName = fullName,
                     avatarUrl = avatarUrl
                 )
+                val todayReserve = runCatching {
+                    val snapshot = snapshotProvider?.loadSnapshot(user.id) ?: return@runCatching null
+                    computeTodayReserve(snapshot)
+                }.getOrNull()
 
                 withContext(Dispatchers.Main) {
                     _uiState.value = HomeUiState(
@@ -148,7 +173,8 @@ class HomeViewModel(
                         notificacoesNaoLidas = data.notificacoesNaoLidas,
                         notificacoes = data.notificacoes,
                         loading = false,
-                        error = null
+                        error = null,
+                        todayReserve = todayReserve
                     )
                 }
             } catch (e: Exception) {
@@ -175,6 +201,42 @@ class HomeViewModel(
             val success = homeRepository.markNotificationAsRead(notificationId)
             if (!success) {
                 refresh()
+            }
+        }
+    }
+
+    companion object {
+        fun computeTodayReserve(
+            snapshot: CostCenterSnapshot,
+            today: LocalDate = LocalDate.now(ZoneId.systemDefault()),
+            zone: ZoneId = ZoneId.systemDefault()
+        ): BigDecimal? {
+            if (!snapshot.hasConfiguredCosts) return null
+            val wear = if (snapshot.settings?.wearProvisionEnabled != false) {
+                CostCenterCalculator.wearProvisionForDay(
+                    date = today,
+                    parts = snapshot.parts,
+                    expensesById = snapshot.expensesById,
+                    routes = snapshot.routes,
+                    dailyTotals = snapshot.dailyTotals,
+                    zone = zone
+                )
+            } else {
+                WearDayResult(CostCenterCalculator.ZERO_6, false, emptyList())
+            }
+            val result = ReserveSuggestionCalculator.suggestForDay(
+                date = today,
+                fixedCosts = snapshot.fixedCosts,
+                versionsByCost = snapshot.versionsByCost,
+                settings = snapshot.settings,
+                wearResult = wear
+            )
+            return when (result) {
+                is ReserveSuggestionResult.Computed -> {
+                    val rounded = result.total.setScale(2, RoundingMode.HALF_UP)
+                    if (rounded > BigDecimal.ZERO) rounded else null
+                }
+                is ReserveSuggestionResult.Pending -> null
             }
         }
     }

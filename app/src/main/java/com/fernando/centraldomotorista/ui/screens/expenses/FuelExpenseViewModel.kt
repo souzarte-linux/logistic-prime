@@ -2,15 +2,25 @@ package com.fernando.centraldomotorista.ui.screens.expenses
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.fernando.centraldomotorista.LogisticPrimeApplication
+import com.fernando.centraldomotorista.data.model.BankAccount
 import com.fernando.centraldomotorista.data.model.CardBrand
 import com.fernando.centraldomotorista.data.model.CardOperator
 import com.fernando.centraldomotorista.data.model.CreditCard
 import com.fernando.centraldomotorista.data.model.Expense
+import com.fernando.centraldomotorista.data.model.ExpenseSettlement
 import com.fernando.centraldomotorista.data.model.GasStation
+import com.fernando.centraldomotorista.data.model.SettlementStatus
 import com.fernando.centraldomotorista.data.remote.supabase
 import com.fernando.centraldomotorista.data.repository.CreditCardRepository
 import com.fernando.centraldomotorista.data.repository.ExpenseRepository
 import com.fernando.centraldomotorista.data.repository.GasStationRepository
+import com.fernando.centraldomotorista.data.repository.costcenter.ExpenseSettlementCoordinator
+import com.fernando.centraldomotorista.data.repository.costcenter.SettlementExecutionResult
+import com.fernando.centraldomotorista.di.CostCenterEntryPoint
+import com.fernando.centraldomotorista.ui.screens.costcenter.components.PaymentSource
+import com.fernando.centraldomotorista.ui.screens.costcenter.components.VaultOption
+import dagger.hilt.android.EntryPointAccessors
 import io.github.jan.supabase.auth.auth
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -46,14 +56,30 @@ data class FuelExpenseUiState(
     val notes: String = "",
     val paymentMethod: String = "pix", // "pix", "card", "dinheiro"
     val cardPaymentData: CardPaymentData? = null,
-    val editingExpenseId: String? = null
+    val editingExpenseId: String? = null,
+    val availableAccounts: List<BankAccount> = emptyList(),
+    val availableVaults: List<VaultOption> = emptyList(),
+    val debitCardLinkedAccountIds: Map<String, String> = emptyMap(),
+    val paymentSource: PaymentSource? = null,
+    val originalSettlement: ExpenseSettlement? = null,
+    val pendingExpenseId: String? = null,
+    val pendingOperationId: String? = null,
+    val requestShowSourceSheet: Boolean = false
 )
 
 class FuelExpenseViewModel(
     private val expenseRepository: ExpenseRepository = ExpenseRepository(),
     private val gasStationRepository: GasStationRepository = GasStationRepository(),
-    private val creditCardRepository: CreditCardRepository = CreditCardRepository()
+    private val creditCardRepository: CreditCardRepository = CreditCardRepository(),
+    private val settlementCoordinatorParam: ExpenseSettlementCoordinator? = null
 ) : ViewModel() {
+
+    private val settlementCoordinator: ExpenseSettlementCoordinator? by lazy {
+        settlementCoordinatorParam ?: LogisticPrimeApplication.appContext?.let { ctx ->
+            runCatching { EntryPointAccessors.fromApplication(ctx, CostCenterEntryPoint::class.java) }
+                .getOrNull()?.expenseSettlementCoordinator()
+        }
+    }
 
     private val _uiState = MutableStateFlow(FuelExpenseUiState())
     val uiState: StateFlow<FuelExpenseUiState> = _uiState.asStateFlow()
@@ -94,6 +120,11 @@ class FuelExpenseViewModel(
 
                 val zone = ZoneId.systemDefault()
                 val dt = editExpense.occurredAt.atZoneSameInstant(zone).toLocalDateTime()
+                val sources = settlementCoordinator?.loadSources()
+                val origSettlement = settlementCoordinator?.loadSettlementForExpense(editExpense.id)
+                val restoredSource = origSettlement?.takeIf { it.status != SettlementStatus.ABORTADA }?.let {
+                    PaymentSource(it.accountId, it.vaultId, it.vaultAmount, it.accountAmount)
+                }
 
                 _uiState.update {
                     it.copy(
@@ -115,6 +146,11 @@ class FuelExpenseViewModel(
                         notes = editExpense.description ?: "",
                         paymentMethod = if (editExpense.paymentMethod == "cartao" || editExpense.paymentMethod == "card") "cartao" else editExpense.paymentMethod,
                         cardPaymentData = cardData,
+                        availableAccounts = sources?.accounts.orEmpty(),
+                        availableVaults = sources?.vaults.orEmpty(),
+                        debitCardLinkedAccountIds = sources?.debitLinks.orEmpty(),
+                        originalSettlement = origSettlement,
+                        paymentSource = restoredSource,
                         isLoadingData = false
                     )
                 }
@@ -131,6 +167,7 @@ class FuelExpenseViewModel(
             val cards = creditCardRepository.getCreditCards(currentUserId)
             val brands = creditCardRepository.getCardBrands(currentUserId)
             val operators = creditCardRepository.getCardOperators(currentUserId)
+            val sources = settlementCoordinator?.loadSources()
 
             val initialStation = stations.firstOrNull()
             val initialFuel = initialStation?.fuelTypes?.firstOrNull() ?: "Gasolina Comum"
@@ -141,6 +178,9 @@ class FuelExpenseViewModel(
                     creditCards = cards,
                     cardBrands = brands,
                     cardOperators = operators,
+                    availableAccounts = sources?.accounts.orEmpty(),
+                    availableVaults = sources?.vaults.orEmpty(),
+                    debitCardLinkedAccountIds = sources?.debitLinks.orEmpty(),
                     selectedStationId = it.selectedStationId ?: initialStation?.id,
                     selectedFuelType = if (it.selectedStationId == null) initialFuel else it.selectedFuelType,
                     isLoadingData = false
@@ -233,14 +273,41 @@ class FuelExpenseViewModel(
     }
 
     fun onPaymentMethodSelected(method: String) {
-        _uiState.update { it.copy(paymentMethod = method) }
+        _uiState.update {
+            it.copy(
+                paymentMethod = method,
+                paymentSource = if (method == "pix") it.paymentSource else null
+            )
+        }
+    }
+
+    fun onPaymentSourceConfirmed(source: PaymentSource) {
+        _uiState.update { it.copy(paymentSource = source, requestShowSourceSheet = false, error = null) }
+    }
+
+    fun onPaymentSourceCancelled() {
+        _uiState.update { it.copy(paymentSource = null, requestShowSourceSheet = false) }
+    }
+
+    fun consumeSourceSheetRequest() {
+        _uiState.update { it.copy(requestShowSourceSheet = false) }
+    }
+
+    fun linkDebitCardToAccount(cardId: String, accountId: String) {
+        viewModelScope.launch {
+            settlementCoordinator?.linkDebitCard(cardId, accountId)
+            _uiState.update {
+                it.copy(debitCardLinkedAccountIds = it.debitCardLinkedAccountIds + (cardId to accountId))
+            }
+        }
     }
 
     fun onCardPaymentDataConfirmed(cardData: CardPaymentData) {
         _uiState.update {
             it.copy(
                 paymentMethod = "cartao",
-                cardPaymentData = cardData
+                cardPaymentData = cardData,
+                paymentSource = null
             )
         }
     }
@@ -292,37 +359,120 @@ class FuelExpenseViewModel(
             _uiState.update { it.copy(isSaving = true, error = null) }
             try {
                 val cardData = if (state.paymentMethod == "cartao") state.cardPaymentData else null
+                val selectedCard = cardData?.cardId?.let { cid -> state.creditCards.firstOrNull { it.id == cid } }
+                val coordinator = settlementCoordinator
 
-                val expense = Expense(
-                    id = state.editingExpenseId ?: "",
-                    userId = currentUserId,
-                    category = "combustivel",
-                    title = title,
-                    vendor = selectedStation?.name,
-                    amount = totalAmount,
-                    liters = liters,
-                    fuelType = state.selectedFuelType,
-                    pricePerLiter = price,
-                    odometerKm = odometer,
-                    description = state.notes.trim().ifBlank { null },
-                    paymentMethod = if (state.paymentMethod == "cartao") "cartao" else state.paymentMethod,
-                    isFullTank = state.isFullTank,
-                    receiptNumber = state.receiptNumber.trim().ifBlank { null },
-                    occurredAt = occurredAt,
-                    cardBrand = cardData?.cardBrand,
-                    cardOperator = cardData?.cardOperator,
-                    installmentGroupId = cardData?.installmentGroupId,
-                    installmentNumber = if (cardData?.isInstallment == true) 1 else null,
-                    installmentTotal = cardData?.installmentTotal,
-                    cardDueDay = cardData?.cardDueDay,
-                    gasStationId = state.selectedStationId,
-                    cardId = cardData?.cardId?.ifBlank { null }
-                )
-
-                if (state.editingExpenseId.isNullOrBlank()) {
-                    expenseRepository.createExpense(expense)
+                if (coordinator != null) {
+                    val result = coordinator.executeWithSettlement(
+                        isNewExpense = state.editingExpenseId.isNullOrBlank(),
+                        existingExpenseId = state.editingExpenseId,
+                        pendingExpenseId = state.pendingExpenseId,
+                        pendingOperationId = state.pendingOperationId,
+                        totalAmount = totalAmount,
+                        paymentMethod = state.paymentMethod,
+                        selectedCard = selectedCard,
+                        paymentSource = state.paymentSource,
+                        originalSettlement = state.originalSettlement,
+                        note = title,
+                        persistRemote = { expId ->
+                            val expense = Expense(
+                                id = expId,
+                                userId = currentUserId,
+                                category = "combustivel",
+                                title = title,
+                                vendor = selectedStation?.name,
+                                amount = totalAmount,
+                                liters = liters,
+                                fuelType = state.selectedFuelType,
+                                pricePerLiter = price,
+                                odometerKm = odometer,
+                                description = state.notes.trim().ifBlank { null },
+                                paymentMethod = if (state.paymentMethod == "cartao") "cartao" else state.paymentMethod,
+                                isFullTank = state.isFullTank,
+                                receiptNumber = state.receiptNumber.trim().ifBlank { null },
+                                occurredAt = occurredAt,
+                                cardBrand = cardData?.cardBrand,
+                                cardOperator = cardData?.cardOperator,
+                                installmentGroupId = cardData?.installmentGroupId,
+                                installmentNumber = if (cardData?.isInstallment == true) 1 else null,
+                                installmentTotal = cardData?.installmentTotal,
+                                cardDueDay = cardData?.cardDueDay,
+                                gasStationId = state.selectedStationId,
+                                cardId = cardData?.cardId?.ifBlank { null }
+                            )
+                            if (state.editingExpenseId.isNullOrBlank()) {
+                                expenseRepository.createExpense(expense)
+                            } else {
+                                expenseRepository.updateExpense(expense)
+                            }
+                        }
+                    )
+                    when (result) {
+                        is SettlementExecutionResult.NeedPaymentSource -> {
+                            _uiState.update {
+                                it.copy(
+                                    isSaving = false,
+                                    requestShowSourceSheet = true,
+                                    error = "Confirme a conta de origem do pagamento."
+                                )
+                            }
+                            return@launch
+                        }
+                        is SettlementExecutionResult.InsufficientBalance -> {
+                            _uiState.update {
+                                it.copy(
+                                    isSaving = false,
+                                    requestShowSourceSheet = true,
+                                    error = "Saldo insuficiente na caixinha."
+                                )
+                            }
+                            return@launch
+                        }
+                        is SettlementExecutionResult.Failure -> {
+                            _uiState.update {
+                                it.copy(
+                                    isSaving = false,
+                                    pendingExpenseId = result.pendingExpenseId ?: it.pendingExpenseId,
+                                    pendingOperationId = result.pendingOperationId ?: it.pendingOperationId,
+                                    error = result.message
+                                )
+                            }
+                            return@launch
+                        }
+                        is SettlementExecutionResult.Success -> Unit
+                    }
                 } else {
-                    expenseRepository.updateExpense(expense)
+                    val expense = Expense(
+                        id = state.editingExpenseId ?: "",
+                        userId = currentUserId,
+                        category = "combustivel",
+                        title = title,
+                        vendor = selectedStation?.name,
+                        amount = totalAmount,
+                        liters = liters,
+                        fuelType = state.selectedFuelType,
+                        pricePerLiter = price,
+                        odometerKm = odometer,
+                        description = state.notes.trim().ifBlank { null },
+                        paymentMethod = if (state.paymentMethod == "cartao") "cartao" else state.paymentMethod,
+                        isFullTank = state.isFullTank,
+                        receiptNumber = state.receiptNumber.trim().ifBlank { null },
+                        occurredAt = occurredAt,
+                        cardBrand = cardData?.cardBrand,
+                        cardOperator = cardData?.cardOperator,
+                        installmentGroupId = cardData?.installmentGroupId,
+                        installmentNumber = if (cardData?.isInstallment == true) 1 else null,
+                        installmentTotal = cardData?.installmentTotal,
+                        cardDueDay = cardData?.cardDueDay,
+                        gasStationId = state.selectedStationId,
+                        cardId = cardData?.cardId?.ifBlank { null }
+                    )
+
+                    if (state.editingExpenseId.isNullOrBlank()) {
+                        expenseRepository.createExpense(expense)
+                    } else {
+                        expenseRepository.updateExpense(expense)
+                    }
                 }
 
                 _uiState.update { it.copy(isSaving = false, message = if (state.editingExpenseId.isNullOrBlank()) "Abastecimento salvo com sucesso!" else "Abastecimento atualizado com sucesso!") }
