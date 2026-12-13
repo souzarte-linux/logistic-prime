@@ -44,6 +44,8 @@ import com.fernando.centraldomotorista.data.model.FixedCost
 import com.fernando.centraldomotorista.data.model.Vault
 import com.fernando.centraldomotorista.ui.screens.costcenter.cards.CardsOverviewTab
 import com.fernando.centraldomotorista.ui.screens.costcenter.cards.CardsOverviewViewModel
+import com.fernando.centraldomotorista.ui.screens.costcenter.summary.CostCenterSummaryTab
+import com.fernando.centraldomotorista.ui.screens.costcenter.summary.CostCenterSummaryViewModel
 import com.fernando.centraldomotorista.ui.screens.costcenter.components.AccountFormSheet
 import com.fernando.centraldomotorista.ui.screens.costcenter.components.FixedCostCatalogSheet
 import com.fernando.centraldomotorista.ui.screens.costcenter.components.FixedCostFormSheet
@@ -58,6 +60,7 @@ import com.fernando.centraldomotorista.ui.theme.RedAlert
 import kotlinx.coroutines.launch
 
 enum class CentroCustosTab(@StringRes val labelRes: Int) {
+    RESUMO(R.string.cost_center_tab_summary),
     CONTAS(R.string.cost_center_tab_accounts_vaults),
     FIXOS(R.string.cost_center_tab_fixed_costs),
     CARTOES(R.string.cost_center_tab_cards)
@@ -83,11 +86,13 @@ fun CentroCustosScreen(
     onNavigateToManageCards: () -> Unit = {},
     viewModel: AccountsVaultsViewModel = hiltViewModel(),
     fixedCostsViewModel: FixedCostsViewModel = hiltViewModel(),
-    cardsViewModel: CardsOverviewViewModel = hiltViewModel()
+    cardsViewModel: CardsOverviewViewModel = hiltViewModel(),
+    summaryViewModel: CostCenterSummaryViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val fixedCostsState by fixedCostsViewModel.uiState.collectAsStateWithLifecycle()
     val cardsState by cardsViewModel.uiState.collectAsStateWithLifecycle()
+    val summaryState by summaryViewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -95,7 +100,7 @@ fun CentroCustosScreen(
     var selectedTab by rememberSaveable(initialTab) {
         mutableStateOf(
             CentroCustosTab.entries.find { it.name.equals(initialTab, ignoreCase = true) }
-                ?: CentroCustosTab.CONTAS
+                ?: CentroCustosTab.RESUMO
         )
     }
 
@@ -218,6 +223,13 @@ fun CentroCustosScreen(
             }
 
             when (selectedTab) {
+                CentroCustosTab.RESUMO -> {
+                    CostCenterSummaryTab(
+                        uiState = summaryState,
+                        onRetryLoad = { summaryViewModel.loadData() },
+                        onNavigateToTab = { tab -> selectedTab = tab }
+                    )
+                }
                 CentroCustosTab.CONTAS -> {
                     AccountsVaultsTab(
                         uiState = uiState,

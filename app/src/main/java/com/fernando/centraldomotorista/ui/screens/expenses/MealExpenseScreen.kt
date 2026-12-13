@@ -31,8 +31,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.fernando.centraldomotorista.data.model.SettlementStatus
+import com.fernando.centraldomotorista.ui.screens.pecas.MaintenancePixPaymentFlowHost
 import com.fernando.centraldomotorista.ui.theme.*
 import com.fernando.centraldomotorista.ui.utils.CurrencyVisualTransformation
+import java.math.BigDecimal
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
@@ -43,7 +46,8 @@ fun MealExpenseScreen(
     viewModel: MealExpenseViewModel = viewModel(),
     onNavigateBack: () -> Unit,
     onNavigateToCompanies: () -> Unit = {},
-    onNavigateToManageCards: () -> Unit = {}
+    onNavigateToManageCards: () -> Unit = {},
+    onNavigateToManageAccounts: () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -60,7 +64,15 @@ fun MealExpenseScreen(
     var companyMenuExpanded by remember { mutableStateOf(false) }
     var companySearchQuery by remember { mutableStateOf("") }
     var showCardModal by remember { mutableStateOf(false) }
+    var showPixSheet by remember { mutableStateOf(false) }
     var newCompanyNameInput by remember { mutableStateOf("") }
+
+    LaunchedEffect(uiState.requestShowSourceSheet) {
+        if (uiState.requestShowSourceSheet) {
+            showPixSheet = true
+            viewModel.consumeSourceSheetRequest()
+        }
+    }
 
     // Re-fetch data on screen display / return from child screens
     DisposableEffect(lifecycleOwner) {
@@ -528,7 +540,9 @@ fun MealExpenseScreen(
                                 )
                                 .clickable {
                                     viewModel.onPaymentMethodChanged(key)
-                                    if (key == "cartao") {
+                                    if (key == "pix") {
+                                        showPixSheet = true
+                                    } else if (key == "cartao") {
                                         showCardModal = true
                                     }
                                 },
@@ -636,12 +650,54 @@ fun MealExpenseScreen(
             onConfirm = { cardData ->
                 viewModel.onCardPaymentDataChanged(cardData)
                 showCardModal = false
+                val selectedCard = uiState.creditCards.firstOrNull { it.id == cardData.cardId }
+                if (selectedCard != null && selectedCard.cardType.equals("debito", ignoreCase = true)) {
+                    showPixSheet = true
+                }
             },
             onDismiss = {
                 showCardModal = false
             }
         )
     }
+
+    val activeOriginalSettlement = uiState.originalSettlement?.takeIf { it.status != SettlementStatus.ABORTADA }
+    val selectedDebitCardId = uiState.cardPaymentData?.cardId?.takeIf { cId ->
+        uiState.paymentMethod == "cartao" &&
+            uiState.creditCards.any { it.id == cId && it.cardType.equals("debito", ignoreCase = true) }
+    }
+    val lockedDebitAccountId = selectedDebitCardId?.let { uiState.debitCardLinkedAccountIds[it] }
+    val mealAmount = remember(uiState.amountText) {
+        val cents = uiState.amountText.toLongOrNull() ?: 0L
+        BigDecimal(cents).divide(BigDecimal(100))
+    }
+    MaintenancePixPaymentFlowHost(
+        showPixSheet = showPixSheet,
+        paymentAmount = mealAmount,
+        accounts = uiState.availableAccounts,
+        vaultOptions = uiState.availableVaults,
+        initialSource = uiState.paymentSource,
+        creditBackVaultId = activeOriginalSettlement?.vaultId,
+        creditBackAmount = activeOriginalSettlement?.vaultAmount ?: BigDecimal.ZERO,
+        lockedAccountId = lockedDebitAccountId,
+        showLinkCardCheckbox = selectedDebitCardId != null && lockedDebitAccountId == null,
+        onLinkCardAccountSelected = { accId ->
+            selectedDebitCardId?.let { cardId -> viewModel.linkDebitCardToAccount(cardId, accId) }
+        },
+        onDismissPixSheet = { showPixSheet = false },
+        onNavigateToManageAccounts = {
+            showPixSheet = false
+            onNavigateToManageAccounts()
+        },
+        onPixSourceConfirmed = { source ->
+            viewModel.onPaymentSourceConfirmed(source)
+            showPixSheet = false
+        },
+        onPixSourceCancelledByUser = {
+            viewModel.onPaymentSourceCancelled()
+            showPixSheet = false
+        }
+    )
 
     // Dialog para cadastro rápido de nova Empresa
     if (uiState.isAddCompanyDialogOpen) {

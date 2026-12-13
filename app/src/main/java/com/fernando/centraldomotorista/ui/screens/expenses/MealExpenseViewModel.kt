@@ -2,15 +2,25 @@ package com.fernando.centraldomotorista.ui.screens.expenses
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.fernando.centraldomotorista.LogisticPrimeApplication
+import com.fernando.centraldomotorista.data.model.BankAccount
 import com.fernando.centraldomotorista.data.model.CardBrand
 import com.fernando.centraldomotorista.data.model.CardOperator
 import com.fernando.centraldomotorista.data.model.Company
 import com.fernando.centraldomotorista.data.model.CreditCard
 import com.fernando.centraldomotorista.data.model.Expense
+import com.fernando.centraldomotorista.data.model.ExpenseSettlement
+import com.fernando.centraldomotorista.data.model.SettlementStatus
 import com.fernando.centraldomotorista.data.remote.supabase
 import com.fernando.centraldomotorista.data.repository.CompanyRepository
 import com.fernando.centraldomotorista.data.repository.CreditCardRepository
 import com.fernando.centraldomotorista.data.repository.ExpenseRepository
+import com.fernando.centraldomotorista.data.repository.costcenter.ExpenseSettlementCoordinator
+import com.fernando.centraldomotorista.data.repository.costcenter.SettlementExecutionResult
+import com.fernando.centraldomotorista.di.CostCenterEntryPoint
+import com.fernando.centraldomotorista.ui.screens.costcenter.components.PaymentSource
+import com.fernando.centraldomotorista.ui.screens.costcenter.components.VaultOption
+import dagger.hilt.android.EntryPointAccessors
 import io.github.jan.supabase.auth.auth
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -40,14 +50,30 @@ data class MealExpenseUiState(
     val paymentMethod: String = "pix", // "pix", "cartao", "dinheiro"
     val cardPaymentData: CardPaymentData? = null,
     val isAddCompanyDialogOpen: Boolean = false,
-    val editingExpenseId: String? = null
+    val editingExpenseId: String? = null,
+    val availableAccounts: List<BankAccount> = emptyList(),
+    val availableVaults: List<VaultOption> = emptyList(),
+    val debitCardLinkedAccountIds: Map<String, String> = emptyMap(),
+    val paymentSource: PaymentSource? = null,
+    val originalSettlement: ExpenseSettlement? = null,
+    val pendingExpenseId: String? = null,
+    val pendingOperationId: String? = null,
+    val requestShowSourceSheet: Boolean = false
 )
 
 class MealExpenseViewModel(
     private val expenseRepository: ExpenseRepository = ExpenseRepository(),
     private val companyRepository: CompanyRepository = CompanyRepository(),
-    private val creditCardRepository: CreditCardRepository = CreditCardRepository()
+    private val creditCardRepository: CreditCardRepository = CreditCardRepository(),
+    private val settlementCoordinatorParam: ExpenseSettlementCoordinator? = null
 ) : ViewModel() {
+
+    private val settlementCoordinator: ExpenseSettlementCoordinator? by lazy {
+        settlementCoordinatorParam ?: LogisticPrimeApplication.appContext?.let { ctx ->
+            runCatching { EntryPointAccessors.fromApplication(ctx, CostCenterEntryPoint::class.java) }
+                .getOrNull()?.expenseSettlementCoordinator()
+        }
+    }
 
     private val _uiState = MutableStateFlow(MealExpenseUiState())
     val uiState: StateFlow<MealExpenseUiState> = _uiState.asStateFlow()
@@ -90,6 +116,11 @@ class MealExpenseViewModel(
                     val zone = ZoneId.systemDefault()
                     val dt = editExpense.occurredAt.atZoneSameInstant(zone).toLocalDateTime()
                     val cents = editExpense.amount.multiply(BigDecimal(100)).toLong()
+                    val sources = settlementCoordinator?.loadSources()
+                    val origSettlement = settlementCoordinator?.loadSettlementForExpense(editExpense.id)
+                    val restoredSource = origSettlement?.takeIf { it.status != SettlementStatus.ABORTADA }?.let {
+                        PaymentSource(it.accountId, it.vaultId, it.vaultAmount, it.accountAmount)
+                    }
 
                     _uiState.update {
                         it.copy(
@@ -106,6 +137,11 @@ class MealExpenseViewModel(
                             notes = editExpense.description ?: "",
                             paymentMethod = if (editExpense.paymentMethod == "cartao" || editExpense.paymentMethod == "card") "cartao" else editExpense.paymentMethod,
                             cardPaymentData = cardData,
+                            availableAccounts = sources?.accounts.orEmpty(),
+                            availableVaults = sources?.vaults.orEmpty(),
+                            debitCardLinkedAccountIds = sources?.debitLinks.orEmpty(),
+                            originalSettlement = origSettlement,
+                            paymentSource = restoredSource,
                             isLoadingData = false
                         )
                     }
@@ -131,6 +167,7 @@ class MealExpenseViewModel(
                 val cards = creditCardRepository.getCreditCards(currentUserId)
                 val brands = creditCardRepository.getCardBrands(currentUserId)
                 val operators = creditCardRepository.getCardOperators(currentUserId)
+                val sources = settlementCoordinator?.loadSources()
 
                 _uiState.update {
                     it.copy(
@@ -138,6 +175,9 @@ class MealExpenseViewModel(
                         creditCards = cards,
                         cardBrands = brands,
                         cardOperators = operators,
+                        availableAccounts = sources?.accounts.orEmpty(),
+                        availableVaults = sources?.vaults.orEmpty(),
+                        debitCardLinkedAccountIds = sources?.debitLinks.orEmpty(),
                         selectedCompanyId = it.selectedCompanyId ?: companies.firstOrNull()?.id,
                         isLoadingData = false
                     )
@@ -179,11 +219,37 @@ class MealExpenseViewModel(
     }
 
     fun onPaymentMethodChanged(method: String) {
-        _uiState.update { it.copy(paymentMethod = method) }
+        _uiState.update {
+            it.copy(
+                paymentMethod = method,
+                paymentSource = if (method == "pix") it.paymentSource else null
+            )
+        }
+    }
+
+    fun onPaymentSourceConfirmed(source: PaymentSource) {
+        _uiState.update { it.copy(paymentSource = source, requestShowSourceSheet = false, error = null) }
+    }
+
+    fun onPaymentSourceCancelled() {
+        _uiState.update { it.copy(paymentSource = null, requestShowSourceSheet = false) }
+    }
+
+    fun consumeSourceSheetRequest() {
+        _uiState.update { it.copy(requestShowSourceSheet = false) }
+    }
+
+    fun linkDebitCardToAccount(cardId: String, accountId: String) {
+        viewModelScope.launch {
+            settlementCoordinator?.linkDebitCard(cardId, accountId)
+            _uiState.update {
+                it.copy(debitCardLinkedAccountIds = it.debitCardLinkedAccountIds + (cardId to accountId))
+            }
+        }
     }
 
     fun onCardPaymentDataChanged(data: CardPaymentData?) {
-        _uiState.update { it.copy(cardPaymentData = data) }
+        _uiState.update { it.copy(cardPaymentData = data, paymentSource = null) }
     }
 
     fun openAddCompanyDialog() {
@@ -246,32 +312,110 @@ class MealExpenseViewModel(
                     .toOffsetDateTime()
 
                 val cardData = if (state.paymentMethod == "cartao") state.cardPaymentData else null
+                val selectedCard = cardData?.cardId?.let { cid -> state.creditCards.firstOrNull { it.id == cid } }
+                val coordinator = settlementCoordinator
 
-                val expense = Expense(
-                    id = state.editingExpenseId ?: "",
-                    userId = currentUserId,
-                    category = "alimentacao",
-                    title = title,
-                    vendor = selectedCompany?.name,
-                    amount = amount,
-                    description = state.notes.trim().takeIf { it.isNotBlank() },
-                    paymentMethod = state.paymentMethod,
-                    occurredAt = occurredAtOffset,
-                    companyId = state.selectedCompanyId?.takeIf { it.isNotBlank() },
-                    mealType = state.selectedMealType,
-                    cardId = cardData?.cardId,
-                    cardBrand = cardData?.cardBrand,
-                    cardOperator = cardData?.cardOperator,
-                    installmentGroupId = cardData?.installmentGroupId,
-                    installmentNumber = if (cardData?.isInstallment == true) 1 else null,
-                    installmentTotal = if (cardData?.isInstallment == true) cardData.installmentTotal else null,
-                    cardDueDay = cardData?.cardDueDay
-                )
-
-                if (state.editingExpenseId.isNullOrBlank()) {
-                    expenseRepository.createExpense(expense)
+                if (coordinator != null) {
+                    val result = coordinator.executeWithSettlement(
+                        isNewExpense = state.editingExpenseId.isNullOrBlank(),
+                        existingExpenseId = state.editingExpenseId,
+                        pendingExpenseId = state.pendingExpenseId,
+                        pendingOperationId = state.pendingOperationId,
+                        totalAmount = amount,
+                        paymentMethod = state.paymentMethod,
+                        selectedCard = selectedCard,
+                        paymentSource = state.paymentSource,
+                        originalSettlement = state.originalSettlement,
+                        note = title,
+                        persistRemote = { expId ->
+                            val expense = Expense(
+                                id = expId,
+                                userId = currentUserId,
+                                category = "alimentacao",
+                                title = title,
+                                vendor = selectedCompany?.name,
+                                amount = amount,
+                                description = state.notes.trim().takeIf { it.isNotBlank() },
+                                paymentMethod = state.paymentMethod,
+                                occurredAt = occurredAtOffset,
+                                companyId = state.selectedCompanyId?.takeIf { it.isNotBlank() },
+                                mealType = state.selectedMealType,
+                                cardId = cardData?.cardId,
+                                cardBrand = cardData?.cardBrand,
+                                cardOperator = cardData?.cardOperator,
+                                installmentGroupId = cardData?.installmentGroupId,
+                                installmentNumber = if (cardData?.isInstallment == true) 1 else null,
+                                installmentTotal = if (cardData?.isInstallment == true) cardData.installmentTotal else null,
+                                cardDueDay = cardData?.cardDueDay
+                            )
+                            if (state.editingExpenseId.isNullOrBlank()) {
+                                expenseRepository.createExpense(expense)
+                            } else {
+                                expenseRepository.updateExpense(expense)
+                            }
+                        }
+                    )
+                    when (result) {
+                        is SettlementExecutionResult.NeedPaymentSource -> {
+                            _uiState.update {
+                                it.copy(
+                                    isSaving = false,
+                                    requestShowSourceSheet = true,
+                                    error = "Confirme a conta de origem do pagamento."
+                                )
+                            }
+                            return@launch
+                        }
+                        is SettlementExecutionResult.InsufficientBalance -> {
+                            _uiState.update {
+                                it.copy(
+                                    isSaving = false,
+                                    requestShowSourceSheet = true,
+                                    error = "Saldo insuficiente na caixinha."
+                                )
+                            }
+                            return@launch
+                        }
+                        is SettlementExecutionResult.Failure -> {
+                            _uiState.update {
+                                it.copy(
+                                    isSaving = false,
+                                    pendingExpenseId = result.pendingExpenseId ?: it.pendingExpenseId,
+                                    pendingOperationId = result.pendingOperationId ?: it.pendingOperationId,
+                                    error = result.message
+                                )
+                            }
+                            return@launch
+                        }
+                        is SettlementExecutionResult.Success -> Unit
+                    }
                 } else {
-                    expenseRepository.updateExpense(expense)
+                    val expense = Expense(
+                        id = state.editingExpenseId ?: "",
+                        userId = currentUserId,
+                        category = "alimentacao",
+                        title = title,
+                        vendor = selectedCompany?.name,
+                        amount = amount,
+                        description = state.notes.trim().takeIf { it.isNotBlank() },
+                        paymentMethod = state.paymentMethod,
+                        occurredAt = occurredAtOffset,
+                        companyId = state.selectedCompanyId?.takeIf { it.isNotBlank() },
+                        mealType = state.selectedMealType,
+                        cardId = cardData?.cardId,
+                        cardBrand = cardData?.cardBrand,
+                        cardOperator = cardData?.cardOperator,
+                        installmentGroupId = cardData?.installmentGroupId,
+                        installmentNumber = if (cardData?.isInstallment == true) 1 else null,
+                        installmentTotal = if (cardData?.isInstallment == true) cardData.installmentTotal else null,
+                        cardDueDay = cardData?.cardDueDay
+                    )
+
+                    if (state.editingExpenseId.isNullOrBlank()) {
+                        expenseRepository.createExpense(expense)
+                    } else {
+                        expenseRepository.updateExpense(expense)
+                    }
                 }
 
                 _uiState.update {

@@ -286,4 +286,5 @@
     <string name="fixed_cost_form_title_edit">EDITAR CUSTO FIXO</string>
     <string name="fixed_cost_payment_sheet_title">PAGAR CUSTO FIXO</string>
     <string name="cost_center_tab_cards">Cartões</string>
+    <string name="cost_center_tab_summary">Resumo</string>
 </resources>

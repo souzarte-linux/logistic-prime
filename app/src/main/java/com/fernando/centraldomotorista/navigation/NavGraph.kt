@@ -396,7 +396,8 @@ fun CentralDoMotoristaApp(
                         navController.popBackStack()
                     },
                     onNavigateToGasStations = { navController.navigate(Screen.GasStations.route) },
-                    onNavigateToManageCards = { navController.navigate(Screen.CreditCards.route) }
+                    onNavigateToManageCards = { navController.navigate(Screen.CreditCards.route) },
+                    onNavigateToManageAccounts = { navController.navigate(Screen.CentroCustos.route) }
                 )
             }
 
@@ -418,7 +419,8 @@ fun CentralDoMotoristaApp(
                         navController.popBackStack()
                     },
                     onNavigateToCompanies = { navController.navigate(Screen.Empresas.route) },
-                    onNavigateToManageCards = { navController.navigate(Screen.CreditCards.route) }
+                    onNavigateToManageCards = { navController.navigate(Screen.CreditCards.route) },
+                    onNavigateToManageAccounts = { navController.navigate(Screen.CentroCustos.route) }
                 )
             }
 
