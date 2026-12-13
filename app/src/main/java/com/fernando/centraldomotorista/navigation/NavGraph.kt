@@ -1152,7 +1152,21 @@ fun CentralDoMotoristaApp(
                 val startDateStr = backStackEntry.arguments?.getString("startDate")
                 val endDateStr = backStackEntry.arguments?.getString("endDate")
 
-                val historicoViewModel: com.fernando.centraldomotorista.ui.screens.historico.HistoricoViewModel = viewModel()
+                val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+                val snapshotProvider = remember(appContext) {
+                    runCatching {
+                        dagger.hilt.android.EntryPointAccessors.fromApplication(
+                            appContext,
+                            com.fernando.centraldomotorista.di.CostCenterEntryPoint::class.java
+                        ).costCenterSnapshotProvider()
+                    }.getOrNull()
+                }
+                val historicoViewModel: com.fernando.centraldomotorista.ui.screens.historico.HistoricoViewModel =
+                    remember(snapshotProvider) {
+                        com.fernando.centraldomotorista.ui.screens.historico.HistoricoViewModel(
+                            costCenterSnapshotProvider = snapshotProvider
+                        )
+                    }
 
                 LaunchedEffect(category, presetStr, startDateStr, endDateStr) {
                     if (!category.isNullOrBlank() || !presetStr.isNullOrBlank()) {
@@ -1172,6 +1186,9 @@ fun CentralDoMotoristaApp(
                     },
                     onNavigateToEdit = { editRoute ->
                         navController.navigate(editRoute)
+                    },
+                    onNavigateToCostCenter = { route ->
+                        navController.navigate(route)
                     }
                 )
             }

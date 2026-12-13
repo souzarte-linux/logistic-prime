@@ -272,7 +272,11 @@ fun CentroCustosScreen(
                         },
                         onDeleteCost = { cost ->
                             pendingDeleteFixedCost = cost
-                        }
+                        },
+                        onUpdateReserveMode = { fixedCostsViewModel.updateReserveMode(it) },
+                        onTogglePlannedWeekday = { fixedCostsViewModel.togglePlannedWeekday(it) },
+                        onAddDayOff = { fixedCostsViewModel.addDayOff(it) },
+                        onRemoveDayOff = { fixedCostsViewModel.removeDayOff(it) }
                     )
                 }
             }

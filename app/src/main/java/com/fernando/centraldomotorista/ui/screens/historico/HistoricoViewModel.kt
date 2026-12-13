@@ -8,12 +8,20 @@ import com.fernando.centraldomotorista.data.model.TransactionSourceType
 import com.fernando.centraldomotorista.data.model.TransactionType
 import com.fernando.centraldomotorista.data.remote.supabase
 import com.fernando.centraldomotorista.data.repository.HistoricoRepository
+import com.fernando.centraldomotorista.data.repository.costcenter.CostCenterSnapshot
+import com.fernando.centraldomotorista.data.repository.costcenter.CostCenterSnapshotProvider
 import com.fernando.centraldomotorista.ui.common.period.PeriodFilter
 import com.fernando.centraldomotorista.ui.common.period.PeriodPreset
 import com.fernando.centraldomotorista.util.AppDataSync
+import com.fernando.centraldomotorista.util.CostCenterCalculator
+import com.fernando.centraldomotorista.util.ReserveSuggestionCalculator
+import com.fernando.centraldomotorista.util.ReserveSuggestionResult
+import com.fernando.centraldomotorista.util.WearDayResult
 import io.github.jan.supabase.auth.auth
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -80,6 +88,31 @@ data class MonthGroup(
     val isCurrentMonth: Boolean
 )
 
+data class VaultReserveChip(
+    val vaultId: String?,
+    val vaultName: String,
+    val amount: BigDecimal
+)
+
+data class DayReserveUi(
+    val amount: BigDecimal,
+    val kmNaoInformado: Boolean
+)
+
+data class RealProfitMetrics(
+    val ganhoLiquidoPeriodo: BigDecimal,
+    val custosVariaveisPeriodo: BigDecimal,
+    val custosAlocadosPeriodo: BigDecimal,
+    val reservaSugeridaPeriodo: BigDecimal,
+    val reservaPorCaixinha: List<VaultReserveChip>,
+    val lucroRealPeriodo: BigDecimal,
+    val diasSemKm: Int,
+    val expiredParts: List<String>,
+    val analyticalInfo: BigDecimal,
+    val hasConfiguredCosts: Boolean,
+    val reservePendingReason: String? = null
+)
+
 data class HistoricoUiState(
     val isLoading: Boolean = true,
     val error: String? = null,
@@ -123,7 +156,12 @@ data class HistoricoUiState(
 
     // Diálogos
     val itemToDelete: TransactionItem? = null,
-    val isEditGoalDialogOpen: Boolean = false
+    val isEditGoalDialogOpen: Boolean = false,
+
+    // Centro de Custos (F6)
+    val costCenterSnapshot: CostCenterSnapshot = CostCenterSnapshot(),
+    val realProfitMetrics: RealProfitMetrics? = null,
+    val dayReserveByDate: Map<LocalDate, DayReserveUi> = emptyMap()
 )
 
 class HistoricoViewModel(
@@ -131,7 +169,8 @@ class HistoricoViewModel(
     private val externalScope: CoroutineScope? = null,
     observeDataSync: Boolean = true,
     autoLoad: Boolean = true,
-    private val userIdProvider: () -> String? = { supabase.auth.currentUserOrNull()?.id }
+    private val userIdProvider: () -> String? = { supabase.auth.currentUserOrNull()?.id },
+    private val costCenterSnapshotProvider: CostCenterSnapshotProvider? = null
 ) : ViewModel() {
 
     private val scope: CoroutineScope
@@ -178,7 +217,15 @@ class HistoricoViewModel(
             }
 
             try {
-                val (profile, items) = historicoRepository.loadHistoricoData(userId)
+                val (dataPair, snapshot) = coroutineScope {
+                    val dataDeferred = async { historicoRepository.loadHistoricoData(userId) }
+                    val snapshotDeferred = async {
+                        runCatching { costCenterSnapshotProvider?.loadSnapshot(userId) }
+                            .getOrNull() ?: CostCenterSnapshot()
+                    }
+                    dataDeferred.await() to snapshotDeferred.await()
+                }
+                val (profile, items) = dataPair
 
                 // PROTEÇÃO CRÍTICA: Se a resposta veio vazia, mas já existiam transações em tela
                 // e não foi exclusão explícita, preserva as transações anteriores em vez de zerar a tela
@@ -198,6 +245,15 @@ class HistoricoViewModel(
                     dailyGoal = metaDiaria,
                     today = today
                 )
+
+                val (realProfitMetrics, dayReserves) = withContext(Dispatchers.Default) {
+                    calculateRealProfitAndReserves(
+                        items = effectiveItems,
+                        snapshot = snapshot,
+                        periodFilter = currentFilter,
+                        today = today
+                    )
+                }
 
                 val availableFilters = deriveAvailableCategoryFilters(effectiveItems)
 
@@ -247,7 +303,10 @@ class HistoricoViewModel(
                         metaDiaria = metaDiaria,
                         monthGroups = monthGroups,
                         expandedMonths = currentExpandedMonths,
-                        expandedWeeks = currentExpandedWeeks
+                        expandedWeeks = currentExpandedWeeks,
+                        costCenterSnapshot = snapshot,
+                        realProfitMetrics = realProfitMetrics,
+                        dayReserveByDate = dayReserves
                     )
                 }
 
@@ -544,6 +603,15 @@ class HistoricoViewModel(
                 today = today
             )
 
+            val (realProfitMetrics, dayReserves) = withContext(Dispatchers.Default) {
+                calculateRealProfitAndReserves(
+                    items = state.allTransactions,
+                    snapshot = state.costCenterSnapshot,
+                    periodFilter = state.periodFilter,
+                    today = today
+                )
+            }
+
             val (monthGroups, filteredList) = withContext(Dispatchers.Default) {
                 buildGroups(
                     items = state.allTransactions,
@@ -586,10 +654,130 @@ class HistoricoViewModel(
                     monthGroups = monthGroups,
                     filteredTransactions = filteredList,
                     expandedMonths = currentExpandedMonths,
-                    expandedWeeks = currentExpandedWeeks
+                    expandedWeeks = currentExpandedWeeks,
+                    realProfitMetrics = realProfitMetrics,
+                    dayReserveByDate = dayReserves
                 )
             }
         }
+    }
+
+    fun calculateRealProfitAndReserves(
+        items: List<TransactionItem>,
+        snapshot: CostCenterSnapshot,
+        periodFilter: PeriodFilter,
+        today: LocalDate = LocalDate.now(),
+        zone: ZoneId = ZoneId.systemDefault()
+    ): Pair<RealProfitMetrics, Map<LocalDate, DayReserveUi>> {
+        val (rangeStart, rawEnd) = periodFilter.resolveRange(today)
+        val rangeEnd = if (rawEnd.isAfter(today)) today else rawEnd
+
+        var netEarningsSum = CostCenterCalculator.ZERO_6
+        var variableCostsSum = CostCenterCalculator.ZERO_6
+        var allocatedCostsSum = CostCenterCalculator.ZERO_6
+        var reserveSum = CostCenterCalculator.ZERO_6
+        var analyticalSum = CostCenterCalculator.ZERO_6
+        val reserveByVaultSum = mutableMapOf<String?, BigDecimal>()
+        var diasSemKm = 0
+        val expiredPartsSet = linkedSetOf<String>()
+        var pendingReason: String? = null
+        val dayReserves = mutableMapOf<LocalDate, DayReserveUi>()
+
+        if (!rangeEnd.isBefore(rangeStart)) {
+            var cursor = rangeStart
+            while (!cursor.isAfter(rangeEnd)) {
+                val dayCost = CostCenterCalculator.economicCostForDay(
+                    date = cursor,
+                    fixedCosts = snapshot.fixedCosts,
+                    versionsByCost = snapshot.versionsByCost,
+                    settings = snapshot.settings,
+                    parts = snapshot.parts,
+                    expensesById = snapshot.expensesById,
+                    routes = snapshot.routes,
+                    dailyTotals = snapshot.dailyTotals,
+                    zone = zone
+                )
+                val dayProfit = CostCenterCalculator.computeRealProfit(
+                    date = cursor,
+                    items = items,
+                    dayCost = dayCost,
+                    zone = zone
+                )
+
+                netEarningsSum = netEarningsSum.add(dayProfit.netEarnings)
+                variableCostsSum = variableCostsSum.add(dayProfit.variableCosts)
+                allocatedCostsSum = allocatedCostsSum.add(dayProfit.allocatedCosts)
+                analyticalSum = analyticalSum.add(dayCost.analyticalInfo)
+                if (dayCost.kmNaoInformado) diasSemKm++
+                expiredPartsSet.addAll(dayCost.expiredParts)
+
+                val reserveResult = ReserveSuggestionCalculator.suggestForDay(
+                    date = cursor,
+                    fixedCosts = snapshot.fixedCosts,
+                    versionsByCost = snapshot.versionsByCost,
+                    settings = snapshot.settings,
+                    wearResult = WearDayResult(
+                        total = dayCost.wearTotal,
+                        kmNaoInformado = dayCost.kmNaoInformado,
+                        expiredParts = dayCost.expiredParts
+                    )
+                )
+                when (reserveResult) {
+                    is ReserveSuggestionResult.Computed -> {
+                        reserveSum = reserveSum.add(reserveResult.total)
+                        reserveResult.byVault.forEach { (vaultId, amount) ->
+                            reserveByVaultSum[vaultId] = (reserveByVaultSum[vaultId] ?: CostCenterCalculator.ZERO_6).add(amount)
+                        }
+                        dayReserves[cursor] = DayReserveUi(
+                            amount = reserveResult.total.setScale(2, RoundingMode.HALF_UP),
+                            kmNaoInformado = dayCost.kmNaoInformado
+                        )
+                    }
+                    is ReserveSuggestionResult.Pending -> {
+                        pendingReason = reserveResult.reason
+                        dayReserves[cursor] = DayReserveUi(
+                            amount = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP),
+                            kmNaoInformado = dayCost.kmNaoInformado
+                        )
+                    }
+                }
+                cursor = cursor.plusDays(1)
+            }
+        }
+
+        val ganhoLiquido = netEarningsSum.setScale(2, RoundingMode.HALF_UP)
+        val custosVariaveis = variableCostsSum.setScale(2, RoundingMode.HALF_UP)
+        val custosAlocados = allocatedCostsSum.setScale(2, RoundingMode.HALF_UP)
+        val lucroReal = netEarningsSum.subtract(variableCostsSum).subtract(allocatedCostsSum)
+            .setScale(2, RoundingMode.HALF_UP)
+        val reservaSugerida = reserveSum.setScale(2, RoundingMode.HALF_UP)
+        val analyticalInfo = analyticalSum.setScale(2, RoundingMode.HALF_UP)
+
+        val chips = reserveByVaultSum.entries
+            .map { (vaultId, amt) ->
+                val name = vaultId?.let { snapshot.vaultsById[it]?.name } ?: "Sem caixinha"
+                VaultReserveChip(
+                    vaultId = vaultId,
+                    vaultName = name,
+                    amount = amt.setScale(2, RoundingMode.HALF_UP)
+                )
+            }
+            .filter { it.amount > BigDecimal.ZERO }
+            .sortedByDescending { it.amount }
+
+        return RealProfitMetrics(
+            ganhoLiquidoPeriodo = ganhoLiquido,
+            custosVariaveisPeriodo = custosVariaveis,
+            custosAlocadosPeriodo = custosAlocados,
+            reservaSugeridaPeriodo = reservaSugerida,
+            reservaPorCaixinha = chips,
+            lucroRealPeriodo = lucroReal,
+            diasSemKm = diasSemKm,
+            expiredParts = expiredPartsSet.toList(),
+            analyticalInfo = analyticalInfo,
+            hasConfiguredCosts = snapshot.hasConfiguredCosts,
+            reservePendingReason = pendingReason
+        ) to dayReserves
     }
 
     fun calculatePeriodMetrics(

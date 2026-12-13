@@ -5,13 +5,16 @@ import androidx.lifecycle.viewModelScope
 import com.fernando.centraldomotorista.R
 import com.fernando.centraldomotorista.auth.UserSession
 import com.fernando.centraldomotorista.data.model.BankAccount
+import com.fernando.centraldomotorista.data.model.CostCenterSettings
 import com.fernando.centraldomotorista.data.model.FixedCost
 import com.fernando.centraldomotorista.data.model.FixedCostCategory
 import com.fernando.centraldomotorista.data.model.FixedCostPayment
 import com.fernando.centraldomotorista.data.model.FixedCostPeriodicity
 import com.fernando.centraldomotorista.data.model.FixedCostVersion
+import com.fernando.centraldomotorista.data.model.ReserveMode
 import com.fernando.centraldomotorista.data.model.SyncState
 import com.fernando.centraldomotorista.data.repository.costcenter.BankAccountRepository
+import com.fernando.centraldomotorista.data.repository.costcenter.CostCenterSettingsRepository
 import com.fernando.centraldomotorista.data.repository.costcenter.DuplicateCompetenceException
 import com.fernando.centraldomotorista.data.repository.costcenter.FixedCostRepository
 import com.fernando.centraldomotorista.data.repository.costcenter.FixedCostSeeder
@@ -74,7 +77,8 @@ data class FixedCostsUiState(
     val isSaving: Boolean = false,
     val actionError: UiText? = null,
     val snackbarMessage: UiText? = null,
-    val pendingValuePromptCost: FixedCost? = null
+    val pendingValuePromptCost: FixedCost? = null,
+    val settings: CostCenterSettings? = null
 )
 
 @HiltViewModel
@@ -84,6 +88,7 @@ class FixedCostsViewModel @Inject constructor(
     private val templateRepository: FixedCostTemplateRepository,
     private val bankAccountRepository: BankAccountRepository,
     private val vaultRepository: VaultRepository,
+    private val settingsRepository: CostCenterSettingsRepository,
     private val userSession: UserSession
 ) : ViewModel() {
 
@@ -104,6 +109,11 @@ class FixedCostsViewModel @Inject constructor(
     private fun seedAndObserve() {
         viewModelScope.launch {
             runCatching { fixedCostSeeder.seedIfNeeded(todayProvider()) }
+        }
+        viewModelScope.launch {
+            settingsRepository.observe().collect { settings ->
+                _uiState.update { it.copy(settings = settings) }
+            }
         }
         viewModelScope.launch {
             val catalog = runCatching { templateRepository.loadCatalog().items }.getOrDefault(emptyList())
@@ -491,6 +501,44 @@ class FixedCostsViewModel @Inject constructor(
 
     fun clearSnackbarMessage() {
         _uiState.update { it.copy(snackbarMessage = null) }
+    }
+
+    fun updateReserveMode(mode: ReserveMode) {
+        updateSettings { it.copy(reserveMode = mode) }
+    }
+
+    fun togglePlannedWeekday(bitIndex: Int) {
+        updateSettings { current ->
+            val updatedMask = current.plannedWeekdays xor (1 shl bitIndex)
+            current.copy(plannedWeekdays = updatedMask)
+        }
+    }
+
+    fun addDayOff(date: LocalDate) {
+        val iso = date.toString()
+        updateSettings { current ->
+            if (iso in current.daysOff) current
+            else current.copy(daysOff = (current.daysOff + iso).sorted())
+        }
+    }
+
+    fun removeDayOff(iso: String) {
+        updateSettings { current ->
+            current.copy(daysOff = current.daysOff - iso)
+        }
+    }
+
+    private fun updateSettings(transform: (CostCenterSettings) -> CostCenterSettings) {
+        viewModelScope.launch {
+            val userId = userSession.currentUserId() ?: return@launch
+            val now = Instant.now()
+            val current = settingsRepository.get() ?: CostCenterSettings(
+                userId = userId,
+                createdAt = now,
+                updatedAt = now
+            )
+            runCatching { settingsRepository.save(transform(current)) }
+        }
     }
 
     private fun setActionError(error: UiText) {

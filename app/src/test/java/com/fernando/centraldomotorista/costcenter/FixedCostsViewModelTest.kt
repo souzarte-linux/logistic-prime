@@ -13,6 +13,7 @@ import com.fernando.centraldomotorista.data.model.FixedCostPeriodicity
 import com.fernando.centraldomotorista.data.model.Vault
 import com.fernando.centraldomotorista.data.model.VaultPurpose
 import com.fernando.centraldomotorista.data.repository.costcenter.BankAccountRepository
+import com.fernando.centraldomotorista.data.repository.costcenter.CostCenterSettingsRepository
 import com.fernando.centraldomotorista.data.repository.costcenter.FixedCostRepository
 import com.fernando.centraldomotorista.data.repository.costcenter.FixedCostSeeder
 import com.fernando.centraldomotorista.data.repository.costcenter.FixedCostTemplateRepository
@@ -81,6 +82,7 @@ class FixedCostsViewModelTest {
         fixedCostRepository = FixedCostRepository(dbProvider, session, ledgerRepository, syncScheduler)
         val templateRepo = FixedCostTemplateRepository(context)
         val seeder = FixedCostSeeder(dbProvider, session, templateRepo, syncScheduler)
+        val settingsRepo = CostCenterSettingsRepository(dbProvider, session, syncScheduler)
 
         viewModelStore = ViewModelStore()
         val factory = object : ViewModelProvider.Factory {
@@ -92,6 +94,7 @@ class FixedCostsViewModelTest {
                     templateRepository = templateRepo,
                     bankAccountRepository = bankAccountRepository,
                     vaultRepository = vaultRepository,
+                    settingsRepository = settingsRepo,
                     userSession = session
                 ).apply {
                     todayProvider = { fixedToday }
