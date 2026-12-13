@@ -55,7 +55,8 @@ class UserDatabaseGuard @Inject constructor(
             )
                 .addMigrations(
                     CostCenterDatabase.MIGRATION_1_2,
-                    CostCenterDatabase.MIGRATION_2_3
+                    CostCenterDatabase.MIGRATION_2_3,
+                    CostCenterDatabase.MIGRATION_3_4
                 )
                 .build()
 

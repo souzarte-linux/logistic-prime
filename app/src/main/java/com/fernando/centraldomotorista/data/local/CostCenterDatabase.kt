@@ -30,8 +30,10 @@ import com.fernando.centraldomotorista.data.local.costcenter.VaultDao
 import com.fernando.centraldomotorista.data.local.costcenter.VaultEntity
 import com.fernando.centraldomotorista.data.local.costcenter.VaultLedgerDao
 import com.fernando.centraldomotorista.data.local.costcenter.VaultLedgerEntity
+import com.fernando.centraldomotorista.data.local.dao.NotifiedEventDao
 import com.fernando.centraldomotorista.data.local.dao.OutboxDao
 import com.fernando.centraldomotorista.data.local.dao.SyncCursorDao
+import com.fernando.centraldomotorista.data.local.entity.NotifiedEventEntity
 import com.fernando.centraldomotorista.data.local.entity.OutboxEntity
 import com.fernando.centraldomotorista.data.local.entity.SyncCursorEntity
 
@@ -50,9 +52,10 @@ import com.fernando.centraldomotorista.data.local.entity.SyncCursorEntity
         CostCenterSettingsEntity::class,
         ReserveAllocationEntity::class,
         ReserveAllocationDayEntity::class,
-        CardAccountLinkEntity::class
+        CardAccountLinkEntity::class,
+        NotifiedEventEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = true
 )
 @TypeConverters(CostCenterTypeConverters::class)
@@ -71,11 +74,26 @@ abstract class CostCenterDatabase : RoomDatabase() {
     abstract fun reserveAllocationDao(): ReserveAllocationDao
     abstract fun reserveAllocationDayDao(): ReserveAllocationDayDao
     abstract fun cardAccountLinkDao(): CardAccountLinkDao
+    abstract fun notifiedEventDao(): NotifiedEventDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE outbox ADD COLUMN last_attempt_at INTEGER")
+            }
+        }
+
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `notified_events` (
+                        `event_key` TEXT NOT NULL,
+                        `notified_at` INTEGER NOT NULL,
+                        PRIMARY KEY(`event_key`)
+                    )
+                    """.trimIndent()
+                )
             }
         }
 
