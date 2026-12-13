@@ -9,10 +9,15 @@ import com.fernando.centraldomotorista.data.remote.api.BillingCycleApi
 import com.fernando.centraldomotorista.data.remote.api.FinancialAdjustmentApi
 import com.fernando.centraldomotorista.data.remote.dto.toDomain
 import com.fernando.centraldomotorista.data.remote.dto.toDto
+import com.google.gson.GsonBuilder
+import com.google.gson.JsonNull
+import com.google.gson.JsonObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.ZoneId
@@ -418,7 +423,13 @@ class BillingCycleRepository(
         cycle: BillingCycle,
         paymentReceivedDate: LocalDate,
         userId: String
-    ): Boolean = withContext(Dispatchers.IO) {
+    ): Boolean = liquidateCycleReturningId(cycle, paymentReceivedDate, userId) != null
+
+    suspend fun liquidateCycleReturningId(
+        cycle: BillingCycle,
+        paymentReceivedDate: LocalDate,
+        userId: String
+    ): String? = withContext(Dispatchers.IO) {
         try {
             val isDynamicOrUnbilled = cycle.id.isBlank() || cycle.id.startsWith("dynamic_") || cycle.id.startsWith("unbilled_")
             if (!isDynamicOrUnbilled) {
@@ -432,9 +443,9 @@ class BillingCycleRepository(
                         includeEndDate = cycle.includeEndDate,
                         userId = userId
                     )
-                    true
+                    cycle.id
                 } else {
-                    false
+                    null
                 }
             } else {
                 val existing = checkOverlap(
@@ -455,9 +466,9 @@ class BillingCycleRepository(
                             includeEndDate = existing.includeEndDate,
                             userId = userId
                         )
-                        true
+                        existing.id
                     } else {
-                        false
+                        null
                     }
                 } else {
                     val created = createBillingCycle(
@@ -477,7 +488,7 @@ class BillingCycleRepository(
                             includeEndDate = created.includeEndDate,
                             userId = userId
                         )
-                        true
+                        created.id
                     } else {
                         val fallback = checkOverlap(
                             platformId = cycle.platformId,
@@ -497,16 +508,31 @@ class BillingCycleRepository(
                                     includeEndDate = fallback.includeEndDate,
                                     userId = userId
                                 )
-                                true
-                            } else false
+                                fallback.id
+                            } else null
                         } else {
-                            false
+                            null
                         }
                     }
                 }
             }
         } catch (e: Exception) {
             Log.e("BillingCycleRepository", "Erro ao liquidar ciclo: ${e.message}", e)
+            null
+        }
+    }
+
+    suspend fun undoPayment(cycleId: String): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val payload = JsonObject().apply {
+                addProperty("status", "a_vencer")
+                add("payment_received_date", JsonNull.INSTANCE)
+            }
+            val json = GsonBuilder().serializeNulls().create().toJson(payload)
+            val body = json.toRequestBody("application/json".toMediaType())
+            api.updateBillingCycleRaw(idFilter = "eq.$cycleId", body = body).isNotEmpty()
+        } catch (e: Exception) {
+            Log.e("BillingCycleRepository", "Erro ao desfazer baixa: ${e.message}", e)
             false
         }
     }

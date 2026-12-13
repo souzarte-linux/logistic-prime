@@ -58,6 +58,7 @@ class LogisticPrimeApplication : Application(), Configuration.Provider {
             if (::syncScheduler.isInitialized) {
                 syncScheduler.schedulePeriodicSync()
                 syncScheduler.scheduleSettlementReconciler()
+                syncScheduler.scheduleReserveAllocationReconciler()
             }
         } catch (e: Exception) {
             Log.w("LogisticPrimeApp", "Falha ao agendar periodic sync: ${e.message}")

@@ -381,6 +381,14 @@ fun AppDrawerContent(
                         subtitle = "Contas, caixinhas, custos fixos e cartões",
                         onClick = { onNavigateToRoute("centro_custos") }
                     )
+
+                    // 💰 Reserva a separar
+                    DrawerCadastroItem(
+                        icon = Icons.Default.Savings,
+                        title = "Reserva a separar",
+                        subtitle = "Quanto transferir para cada conta e caixinha",
+                        onClick = { onNavigateToRoute("reserva_a_separar") }
+                    )
                 }
             }
 

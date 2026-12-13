@@ -79,6 +79,7 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector)
     object PartProducts : Screen("part_products", "Produtos & Marcas", Icons.Default.Category)
     object Faturas : Screen("faturas", "Contas a Receber", Icons.AutoMirrored.Filled.ReceiptLong)
     object CentroCustos : Screen("centro_custos", "Centro de Custos", Icons.Default.AccountBalance)
+    object ReservaASeparar : Screen("reserva_a_separar", "Reserva a separar", Icons.Default.Savings)
 }
 
 val bottomNavItems = listOf(
@@ -543,7 +544,21 @@ fun CentralDoMotoristaApp(
 
             // Financeiro - Contas a Receber / Faturas
             composable(Screen.Faturas.route) {
-                val faturasViewModel: com.fernando.centraldomotorista.ui.screens.faturas.FaturasViewModel = viewModel()
+                val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+                val reservePort = remember(appContext) {
+                    runCatching {
+                        dagger.hilt.android.EntryPointAccessors.fromApplication(
+                            appContext,
+                            com.fernando.centraldomotorista.di.CostCenterEntryPoint::class.java
+                        ).reserveAllocationService()
+                    }.getOrNull()
+                }
+                val faturasViewModel: com.fernando.centraldomotorista.ui.screens.faturas.FaturasViewModel =
+                    remember(reservePort) {
+                        com.fernando.centraldomotorista.ui.screens.faturas.FaturasViewModel(
+                            reservePort = reservePort
+                        )
+                    }
                 com.fernando.centraldomotorista.ui.screens.faturas.FaturasScreen(
                     viewModel = faturasViewModel,
                     onNavigateBack = {
@@ -553,7 +568,21 @@ fun CentralDoMotoristaApp(
                 )
             }
             composable("faturas") {
-                val faturasViewModel: com.fernando.centraldomotorista.ui.screens.faturas.FaturasViewModel = viewModel()
+                val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+                val reservePort = remember(appContext) {
+                    runCatching {
+                        dagger.hilt.android.EntryPointAccessors.fromApplication(
+                            appContext,
+                            com.fernando.centraldomotorista.di.CostCenterEntryPoint::class.java
+                        ).reserveAllocationService()
+                    }.getOrNull()
+                }
+                val faturasViewModel: com.fernando.centraldomotorista.ui.screens.faturas.FaturasViewModel =
+                    remember(reservePort) {
+                        com.fernando.centraldomotorista.ui.screens.faturas.FaturasViewModel(
+                            reservePort = reservePort
+                        )
+                    }
                 com.fernando.centraldomotorista.ui.screens.faturas.FaturasScreen(
                     viewModel = faturasViewModel,
                     onNavigateBack = {
@@ -1225,6 +1254,15 @@ fun CentralDoMotoristaApp(
                     aporteAmount = aporteAmount,
                     onNavigateBack = { navController.popBackStack() },
                     viewModel = centroCustosViewModel
+                )
+            }
+
+            composable(Screen.ReservaASeparar.route) {
+                com.fernando.centraldomotorista.ui.screens.costcenter.reserve.ReserveToSeparateScreen(
+                    onNavigateBack = { navController.popBackStack() },
+                    onNavigateToFaturas = { navController.navigate(Screen.Faturas.route) },
+                    onNavigateToAccounts = { navController.navigate("centro_custos?tab=CONTAS") },
+                    onNavigateToFixedCosts = { navController.navigate("centro_custos?tab=FIXOS") }
                 )
             }
         }

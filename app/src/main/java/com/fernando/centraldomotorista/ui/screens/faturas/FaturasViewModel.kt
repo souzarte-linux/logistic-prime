@@ -7,7 +7,9 @@ import com.fernando.centraldomotorista.data.remote.supabase
 import com.fernando.centraldomotorista.data.repository.BillingCycleRepository
 import com.fernando.centraldomotorista.data.repository.BillingCycleWithTotals
 import com.fernando.centraldomotorista.data.repository.PlatformRepository
+import com.fernando.centraldomotorista.data.repository.costcenter.ReserveAllocationPort
 import com.fernando.centraldomotorista.util.AppDataSync
+import com.fernando.centraldomotorista.util.VaultAllocationPreviewItem
 import io.github.jan.supabase.auth.auth
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -45,6 +47,13 @@ data class FaturasUiState(
     // Modal Baixar / Liquidar Pagamento
     val payingCycle: BillingCycleWithTotals? = null,
     val paymentReceivedDate: LocalDate = LocalDate.now(),
+    val isLoadingReservePreview: Boolean = false,
+    val reservePreviewItems: List<VaultAllocationPreviewItem> = emptyList(),
+    val transferReminderItems: List<VaultAllocationPreviewItem> = emptyList(),
+
+    // Desfazer Baixa (F6B)
+    val pendingUndoCycle: BillingCycleWithTotals? = null,
+    val pendingUndoAllocatedTotal: BigDecimal = BigDecimal.ZERO,
 
     // Modal Detalhes
     val viewingCycle: BillingCycleWithTotals? = null,
@@ -181,7 +190,8 @@ fun getWeekOfMonthInfo(date: LocalDate): Pair<Int, String> {
 
 class FaturasViewModel(
     private val billingCycleRepository: BillingCycleRepository = BillingCycleRepository(),
-    private val platformRepository: PlatformRepository = PlatformRepository()
+    private val platformRepository: PlatformRepository = PlatformRepository(),
+    private val reservePort: ReserveAllocationPort? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(FaturasUiState())
@@ -412,13 +422,56 @@ class FaturasViewModel(
         _uiState.update {
             it.copy(
                 payingCycle = cycle,
-                paymentReceivedDate = LocalDate.now()
+                paymentReceivedDate = LocalDate.now(),
+                isLoadingReservePreview = reservePort != null,
+                reservePreviewItems = emptyList()
             )
+        }
+        val port = reservePort ?: return
+        viewModelScope.launch {
+            val preview = runCatching {
+                port.buildPreview(cycle.cycle, cycle.totalAmount)
+            }.getOrDefault(emptyList())
+            _uiState.update {
+                if (it.payingCycle?.cycle?.id == cycle.cycle.id) {
+                    it.copy(isLoadingReservePreview = false, reservePreviewItems = preview)
+                } else it
+            }
         }
     }
 
     fun closePayModal() {
-        _uiState.update { it.copy(payingCycle = null) }
+        _uiState.update {
+            it.copy(
+                payingCycle = null,
+                isLoadingReservePreview = false,
+                reservePreviewItems = emptyList()
+            )
+        }
+    }
+
+    fun toggleReservePreviewItem(vaultId: String, selected: Boolean) {
+        _uiState.update { state ->
+            state.copy(
+                reservePreviewItems = state.reservePreviewItems.map { item ->
+                    if (item.vaultId == vaultId) item.copy(selected = selected) else item
+                }
+            )
+        }
+    }
+
+    fun updateReservePreviewAmount(vaultId: String, amount: BigDecimal) {
+        _uiState.update { state ->
+            state.copy(
+                reservePreviewItems = state.reservePreviewItems.map { item ->
+                    if (item.vaultId == vaultId) item.copy(amount = amount.max(BigDecimal.ZERO)) else item
+                }
+            )
+        }
+    }
+
+    fun dismissTransferReminder() {
+        _uiState.update { it.copy(transferReminderItems = emptyList()) }
     }
 
     fun onPaymentReceivedDateChanged(date: LocalDate) {
@@ -428,20 +481,38 @@ class FaturasViewModel(
     fun confirmPayment() {
         val cycle = _uiState.value.payingCycle ?: return
         val date = _uiState.value.paymentReceivedDate
+        val previewSnapshot = _uiState.value.reservePreviewItems
 
         viewModelScope.launch {
             _uiState.update { it.copy(isSaving = true) }
-            val success = billingCycleRepository.liquidateCycle(
+            val persistedCycleId = billingCycleRepository.liquidateCycleReturningId(
                 cycle = cycle.cycle,
                 paymentReceivedDate = date,
                 userId = currentUserId
             )
-            if (success) {
+            if (persistedCycleId != null) {
+                var reminderItems = emptyList<VaultAllocationPreviewItem>()
+                var msg = "Fatura liquidada! Marcada como recebida."
+                if (reservePort != null && previewSnapshot.isNotEmpty()) {
+                    runCatching {
+                        reservePort.confirm(
+                            cycleId = persistedCycleId,
+                            cycleNetTotal = cycle.totalAmount,
+                            preview = previewSnapshot
+                        )
+                    }.onSuccess { res ->
+                        reminderItems = res.appliedItems
+                    }.onFailure {
+                        msg = "Baixa registrada. O aporte automático será refeito em segundo plano."
+                    }
+                }
                 _uiState.update {
                     it.copy(
                         isSaving = false,
                         payingCycle = null,
-                        actionMessage = "Fatura liquidada! Marcada como recebida."
+                        reservePreviewItems = emptyList(),
+                        transferReminderItems = reminderItems,
+                        actionMessage = msg
                     )
                 }
                 loadData()
@@ -450,6 +521,51 @@ class FaturasViewModel(
                     it.copy(isSaving = false, errorMessage = "Erro ao liquidar fatura.")
                 }
             }
+        }
+    }
+
+    fun requestUndoPayment(cycle: BillingCycleWithTotals) {
+        viewModelScope.launch {
+            val allocated = runCatching {
+                reservePort?.getAllocatedTotalForCycle(cycle.cycle.id) ?: BigDecimal.ZERO
+            }.getOrDefault(BigDecimal.ZERO)
+            _uiState.update {
+                it.copy(
+                    pendingUndoCycle = cycle,
+                    pendingUndoAllocatedTotal = allocated
+                )
+            }
+        }
+    }
+
+    fun dismissUndoPayment() {
+        _uiState.update { it.copy(pendingUndoCycle = null, pendingUndoAllocatedTotal = BigDecimal.ZERO) }
+    }
+
+    fun confirmUndoPayment() {
+        val cycle = _uiState.value.pendingUndoCycle ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSaving = true, pendingUndoCycle = null) }
+            val remoteOk = billingCycleRepository.undoPayment(cycle.cycle.id)
+            if (!remoteOk) {
+                _uiState.update {
+                    it.copy(isSaving = false, errorMessage = "Erro ao desfazer baixa no servidor.")
+                }
+                return@launch
+            }
+            val undoResult = runCatching { reservePort?.undo(cycle.cycle.id) }.getOrNull()
+            val msg = if (undoResult != null && undoResult.negativeBalanceVaultNames.isNotEmpty()) {
+                "Baixa desfeita. Atenção: saldo negativo em ${undoResult.negativeBalanceVaultNames.joinToString(", ")}."
+            } else {
+                "Baixa desfeita! Fatura retornou para A Vencer."
+            }
+            _uiState.update {
+                it.copy(
+                    isSaving = false,
+                    actionMessage = msg
+                )
+            }
+            loadData()
         }
     }
 

@@ -155,6 +155,7 @@ class HistoricoRepositoryPaymentSummaryTest {
             ): List<BillingCycleDto> = emptyList()
             override suspend fun createBillingCycle(cycle: BillingCycleDto): List<BillingCycleDto> = emptyList()
             override suspend fun updateBillingCycle(idFilter: String, body: Map<String, @JvmSuppressWildcards Any?>): List<BillingCycleDto> = emptyList()
+            override suspend fun updateBillingCycleRaw(idFilter: String, body: okhttp3.RequestBody): List<BillingCycleDto> = emptyList()
             override suspend fun deleteBillingCycle(idFilter: String) = Unit
         }
 

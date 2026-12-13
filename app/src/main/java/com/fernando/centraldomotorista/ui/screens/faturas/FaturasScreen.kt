@@ -42,6 +42,10 @@ import java.math.BigDecimal
 import java.text.NumberFormat
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import com.fernando.centraldomotorista.ui.screens.faturas.components.ReserveAllocationPreviewSection
+import com.fernando.centraldomotorista.ui.screens.faturas.components.TransferReminderDialog
+import com.fernando.centraldomotorista.ui.screens.faturas.components.UndoPaymentConfirmationDialog
+import com.fernando.centraldomotorista.util.VaultAllocationPreviewItem
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 
@@ -507,6 +511,7 @@ fun FaturasScreen(
                                             FaturaCardItem(
                                                 item = cycleItem,
                                                 onPay = { viewModel.openPayModal(cycleItem) },
+                                                onUndoPay = { viewModel.requestUndoPayment(cycleItem) },
                                                 onEditItems = { viewModel.openEditCycleModal(cycleItem) },
                                                 onAdjustments = { viewModel.openAdjustmentModal(cycleItem) },
                                                 onViewDetails = { viewModel.openDetailsModal(cycleItem) },
@@ -555,9 +560,28 @@ fun FaturasScreen(
             cycle = uiState.payingCycle!!,
             paymentDate = uiState.paymentReceivedDate,
             isSaving = uiState.isSaving,
+            isLoadingPreview = uiState.isLoadingReservePreview,
+            previewItems = uiState.reservePreviewItems,
+            onTogglePreviewItem = { id, checked -> viewModel.toggleReservePreviewItem(id, checked) },
+            onPreviewAmountChanged = { id, amount -> viewModel.updateReservePreviewAmount(id, amount) },
             onDismiss = { viewModel.closePayModal() },
             onDateSelected = { viewModel.onPaymentReceivedDateChanged(it) },
             onConfirm = { viewModel.confirmPayment() }
+        )
+    }
+
+    if (uiState.pendingUndoCycle != null) {
+        UndoPaymentConfirmationDialog(
+            allocatedTotal = uiState.pendingUndoAllocatedTotal,
+            onConfirm = { viewModel.confirmUndoPayment() },
+            onDismiss = { viewModel.dismissUndoPayment() }
+        )
+    }
+
+    if (uiState.transferReminderItems.isNotEmpty()) {
+        TransferReminderDialog(
+            appliedItems = uiState.transferReminderItems,
+            onDismiss = { viewModel.dismissTransferReminder() }
         )
     }
 
@@ -605,6 +629,7 @@ fun FaturasScreen(
 fun FaturaCardItem(
     item: BillingCycleWithTotals,
     onPay: () -> Unit,
+    onUndoPay: (() -> Unit)? = null,
     onFecharCiclo: () -> Unit = {},
     onEditItems: () -> Unit,
     onAdjustments: () -> Unit,
@@ -954,6 +979,24 @@ fun FaturaCardItem(
                         }
                     }
                 }
+                if (isPaid && onUndoPay != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = onUndoPay,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(38.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, RedAlert.copy(alpha = 0.5f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = RedAlert)
+                    ) {
+                        Text(
+                            text = "Desfazer baixa",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
             } else if (isEmAberto) {
                 // Aba "Em Aberto": Botões padronizados [ Fechar Ciclo ] e [ Liquidar Ciclo ]
                 Row(
@@ -1137,6 +1180,24 @@ fun FaturaCardItem(
                         }
                     }
                 }
+                if (isPaid && onUndoPay != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = onUndoPay,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(38.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, RedAlert.copy(alpha = 0.5f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = RedAlert)
+                    ) {
+                        Text(
+                            text = "Desfazer baixa",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
             } else {
                 // Aba "Pago" (ou outros status): Linha secundária de ações com altura fixa de 38.dp e padding compacto
                 Row(
@@ -1251,6 +1312,24 @@ fun FaturaCardItem(
                                 modifier = Modifier.size(16.dp)
                             )
                         }
+                    }
+                }
+                if (isPaid && onUndoPay != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = onUndoPay,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(38.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, RedAlert.copy(alpha = 0.5f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = RedAlert)
+                    ) {
+                        Text(
+                            text = "Desfazer baixa",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }
@@ -1644,6 +1723,10 @@ fun LiquidarFaturaModal(
     cycle: BillingCycleWithTotals,
     paymentDate: LocalDate,
     isSaving: Boolean,
+    isLoadingPreview: Boolean = false,
+    previewItems: List<VaultAllocationPreviewItem> = emptyList(),
+    onTogglePreviewItem: (String, Boolean) -> Unit = { _, _ -> },
+    onPreviewAmountChanged: (String, BigDecimal) -> Unit = { _, _ -> },
     onDismiss: () -> Unit,
     onDateSelected: (LocalDate) -> Unit,
     onConfirm: () -> Unit
@@ -1697,6 +1780,13 @@ fun LiquidarFaturaModal(
                     },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(10.dp)
+                )
+
+                ReserveAllocationPreviewSection(
+                    isLoading = isLoadingPreview,
+                    items = previewItems,
+                    onToggleItem = onTogglePreviewItem,
+                    onAmountChanged = onPreviewAmountChanged
                 )
             }
         },
